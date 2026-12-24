@@ -49,6 +49,12 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{`INSERT INTO access_user (tenant_id, issuer, subject, all_patients) SELECT 1, $1, u, false FROM unnest('{few,many}'::text[]) u`, []any{testIssuer}},
 		{`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, user_id, rid FROM access_user JOIN resource
 			ON res_type = 'Patient' AND substr(id, 2)::int <= CASE subject WHEN 'few' THEN 50 ELSE 1500 END`, nil},
+		// Each observation has two components: k1 to k100 with a number, and the common k0.
+		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) SELECT 1, rid, $1, 1, 'k' || CASE part WHEN 1 THEN 1 + rid % 100 ELSE 0 END, part
+			FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation'`, []any{param("Observation.component-code")}},
+		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high, part)
+			SELECT 1, rid, $1, 'mg', n, n, n, n, part FROM (SELECT rid, part, rid / 100 % 1000 AS n FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation') x`,
+			[]any{param("Observation.component-value-quantity")}},
 		{`VACUUM ANALYZE`, nil},
 	} {
 		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
@@ -149,6 +155,12 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Patient?name=abc", 80, 0},
 		{"Patient?identifier=http://a|mrnp77", 80, 0},
 		{"Patient?_id=p5", 80, 0},
+		{"Observation?code-value-quantity=c1$gt500", 400, 0},
+		{"Observation?code-value-quantity=c1$gt500,c2$gt500", 35000, 0}, // checks the value of every c1 and c2
+		{"Observation?component-code-value-quantity=k7$gt500", 9000, 0},
+		{"Observation?component-code-value-quantity=nothing$gt500", 100, 0},
+		{"Observation?patient=p7&component-code-value-quantity=k7$gt500", 9000, 0},
+		{"Observation?combo-code-value-quantity=c2$gt500", 9000, 0},
 
 		// Linked records. The first group are few enough to look up first.
 		{"Observation?patient.name=abc", 100, 100},
@@ -163,8 +175,8 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Observation?patient.name:missing=false", 400, 200},
 		{"Observation?encounter._lastUpdated=ge2020", 500, 3000},
 		{"Patient?_has:Observation:patient:code=c1", 1500, 600},
-		{"Patient?_has:Observation:patient:status=final", 500, 500},
-		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 500},
+		{"Patient?_has:Observation:patient:status=final", 500, 4000}, // three pages for each of 1,001 records,
+		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 4000},
 		{"Encounter?_has:Observation:encounter:patient.name:missing=false&_sort=-_lastUpdated", 1500, 14000},
 	} {
 		check(everyone, tt)
@@ -202,6 +214,10 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{many, test{"Encounter?", 80, 0}},
 		{many, test{"Patient?", 10000, 0}},
 		{many, test{"Observation?patient.name:missing=false", 2000, 10000}},
+		// Finding the components takes 8,744 pages without a limit on patients. The rest is checking whose each match is.
+		{one, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
+		{few, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
+		{many, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
 	} {
 		check(tt.caller, tt.test)
 	}

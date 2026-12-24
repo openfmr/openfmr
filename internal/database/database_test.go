@@ -108,7 +108,7 @@ func TestAccessMigrationKeepsWhatIsKnown(t *testing.T) {
 			run(string(sql))
 		}
 	}
-	migrate("000[1-3]_*.sql")
+	migrate("000[1-4]_*.sql")
 	run(`INSERT INTO tenant (slug, name) VALUES ('aa', 'A'), ('bb', 'B')`)
 	run(`INSERT INTO tenant_issuer (tenant_id, issuer, audience) VALUES (1, 'https://a', 'x')`)
 	for tenant := range 2 {
@@ -120,7 +120,7 @@ func TestAccessMigrationKeepsWhatIsKnown(t *testing.T) {
 			INSERT INTO resource_compartment (tenant_id, patient_rid, rid) SELECT %[1]d, rid, rid FROM resource`, tenant+1))
 	}
 	run(`SELECT set_config('app.tenant_id', '', false)`)
-	migrate("0004_*.sql")
+	migrate("0005_*.sql")
 	for tenant := range 2 {
 		run(fmt.Sprintf(`SELECT set_config('app.tenant_id', '%d', false)`, tenant+1))
 		got := column(t, owner, `SELECT version_id || ' ' || coalesce((patients = ARRAY[rid])::text, 'unknown') FROM resource_version ORDER BY version_id`)

@@ -14,6 +14,7 @@ const base = "https://x.example/a/fhir"
 
 func TestParameters(t *testing.T) {
 	total := 0
+	composites := map[string]bool{}
 	for _, typ := range fhir.Types {
 		seen := map[string]bool{}
 		promoted := map[Promoted]int{}
@@ -29,7 +30,21 @@ func TestParameters(t *testing.T) {
 					t.Errorf("%s.%s expands to unknown %s", typ, p.Code, code)
 				}
 			}
-			if !slices.Contains([]Kind{Token, String, Date, Numeric, Quantity, Reference, URI}, p.Kind) {
+			if (p.Kind == Composite) != (len(p.Parts) > 0) {
+				t.Errorf("%s.%s has %d lists of parts", typ, p.Code, len(p.Parts))
+			}
+			if p.Element != "" {
+				composites[typ+"."+p.Element] = true
+				if !slices.Contains([]Kind{Token, Quantity, Numeric, Reference}, p.Kind) || p.Promoted != "" {
+					t.Errorf("%s.%s: its table has no element number", typ, p.Code)
+				}
+				for _, path := range strings.Split(p.expression.String(), " | ") { // others would be lost
+					if !strings.Contains(path, typ+"."+p.Element+".") {
+						t.Errorf("%s.%s also has values outside %s: %s", typ, p.Code, p.Element, path)
+					}
+				}
+			}
+			if !slices.Contains([]Kind{Token, String, Date, Numeric, Quantity, Reference, URI, Composite}, p.Kind) {
 				t.Errorf("%s.%s has unknown kind %s", typ, p.Code, p.Kind)
 			}
 		}
@@ -38,6 +53,11 @@ func TestParameters(t *testing.T) {
 		}
 	}
 	t.Logf("%d parameters", total)
+	for _, want := range []string{"Observation.component", "DocumentReference.relatesTo", "Group.characteristic", "MolecularSequence.variant", "ValueSet.useContext"} {
+		if !composites[want] {
+			t.Errorf("no parameter is numbered by %s", want)
+		}
+	}
 	// A date column holds one value, so a second one would be lost.
 	for typ, code := range mainDates {
 		p := Find(typ, code)
@@ -204,11 +224,11 @@ func TestExtract(t *testing.T) {
 	if v.Amount == nil || v.Amount.Low != nil || v.Amount.High.String() != "50e-1" || len(v.Quantities) != 2 {
 		t.Errorf("amount = %+v, quantities = %v", v.Amount, v.Quantities)
 	}
-	want := []ReferenceValue{{"performer", "", "", "https://other.example/Practitioner/1"}, {"performer", "Organization", "o", ""}}
+	want := []ReferenceValue{{"performer", "", "", "https://other.example/Practitioner/1", 0}, {"performer", "Organization", "o", "", 0}}
 	if !slices.Equal(v.References, want) {
 		t.Errorf("references = %v", v.References)
 	}
-	if !slices.Contains(v.Tokens, TokenValue{"component-code", "", "C2"}) || !slices.Contains(v.Tokens, TokenValue{"status", "http://hl7.org/fhir/observation-status", "final"}) {
+	if !slices.Contains(v.Tokens, TokenValue{"component-code", "", "C2", 2}) || !slices.Contains(v.Tokens, TokenValue{"status", "http://hl7.org/fhir/observation-status", "final", 0}) {
 		t.Errorf("tokens = %v", v.Tokens)
 	}
 }

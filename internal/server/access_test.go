@@ -93,7 +93,8 @@ func accessRecords(w *world) {
 	}
 	obs := func(id, fields string) {
 		w.t.Helper()
-		put("Observation", id, `,"status":"final",`+fields)
+		put("Observation", id, `,"status":"final","valueQuantity":{"value":7},"component":[{"code":{"coding":[{"code":"k1"}]},"valueQuantity":{"value":5}},
+			{"code":{"coding":[{"code":"k2"}]},"valueQuantity":{"value":50}}],`+fields)
 	}
 	put("Practitioner", "doc", `,"name":[{"family":"Doc"}]`)
 	for n, id := range []string{"p1", "p2", "p3"} {
@@ -194,6 +195,13 @@ func TestLimitedSearch(t *testing.T) {
 			{"Observation?performer=Patient/p2", "", ""},
 			{"Observation?patient:missing=true", "", ""},
 			{"Observation?_id=mine,theirs,left,deleted-mine", "Observation/mine", ""},
+			{"Observation?component-code-value-quantity=k2$gt40", "Observation/arrived Observation/mine", ""}, // every record has this
+			{"Observation?component-code-value-quantity=k1$gt40", "", ""},
+			{"Observation?combo-code-value-quantity=k2$gt40", "Observation/arrived Observation/mine", ""},
+			{"Observation?code-value-quantity=c1$gt5", "Observation/arrived Observation/mine", ""},
+			{"Observation?code-value-quantity=c2$gt5", "", ""},
+			{"Observation?code-value-quantity=c2$gt5,x2$gt5", "", ""},
+			{"Observation?code-value-quantity=c2$gt5,x1$gt5", "Observation/arrived Observation/mine", ""},
 			{"Patient?", patients, ""},
 			{"Patient?family=name2", "", ""},
 			{"Practitioner?", "Practitioner/doc", ""},
@@ -222,12 +230,17 @@ func TestLimitedSearch(t *testing.T) {
 			{"Patient?_has:Observation:patient:code=c1", "Patient/p1", ""},
 			{"Patient?_has:Observation:patient:code=x1", "Patient/p1", ""},
 			{"Patient?_has:Observation:patient:status=final", "Patient/p1", ""},
+			{"Patient?_has:Observation:patient:component-code-value-quantity=k2$gt40", "Patient/p1", ""},
+			{"Patient?_has:Observation:patient:code-value-quantity=c1$gt5", "Patient/p1", ""},
+			{"Patient?_has:Observation:patient:code-value-quantity=c2$gt5", "", ""},
 			{"Patient?_has:Observation:patient:code:not=c1", "", ""},
 			{"Patient?_has:Task:patient:status=ready", "", ""},
 			{"Practitioner?_has:Patient:general-practitioner:family=name2", "", ""},
 			{"Practitioner?_has:Patient:general-practitioner:family=name1", "Practitioner/doc", ""},
 			{"Practitioner?_has:Observation:performer:code=c2", "", ""},
 			{"Practitioner?_has:Observation:performer:code=c1", "Practitioner/doc", ""},
+			{"Practitioner?_has:Observation:performer:code-value-quantity=c2$gt5,x2$gt5", "", ""},
+			{"Practitioner?_has:Observation:performer:component-code-value-quantity=k2$gt40", "Practitioner/doc", ""},
 			{"Practitioner?_has:Observation:performer:patient.family=name2", "", ""},
 			{"Practitioner?_has:Observation:performer:encounter.status=finished", "", ""},
 			{"Practitioner?_has:Observation:performer:focus:Patient.family=name2", "", ""},
