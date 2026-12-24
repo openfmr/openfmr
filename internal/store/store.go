@@ -1,0 +1,134 @@
+// Package store reads and writes tenant data in PostgreSQL.
+//
+// Tenant data can only be reached through [Store.InTenant], which needs a [Tenant].
+// PostgreSQL row-level security checks the same thing again, in case a query is wrong.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/openfmr/openfmr/internal/database"
+)
+
+// ErrNotFound means the thing asked for does not exist, or not in this tenant.
+var ErrNotFound = errors.New("not found")
+
+// Store is safe to use from many requests at once.
+type Store struct {
+	pool *pgxpool.Pool
+}
+
+// Tenant is a tenant that exists. Its number is private to this package,
+// so other code can only get one by looking it up.
+type Tenant struct {
+	id   int
+	Slug string
+}
+
+// Open connects as the server role and refuses to continue if that role is unsafe
+// or the schema is not the one this program was built for.
+func Open(ctx context.Context, url string) (*Store, error) {
+	c, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("database URL: %w", err)
+	}
+	for name, value := range map[string]string{
+		"statement_timeout":                   "30s",
+		"lock_timeout":                        "10s",
+		"idle_in_transaction_session_timeout": "60s",
+	} {
+		c.ConnConfig.RuntimeParams[name] = value
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	s := &Store{pool: pool}
+	if err := s.check(ctx); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close waits for running queries and disconnects.
+func (s *Store) Close() { s.pool.Close() }
+
+// Ping reports whether the database answers.
+func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
+
+func (s *Store) check(ctx context.Context) error {
+	// A superuser, a role with BYPASSRLS, or an owner of the tables could get past row-level security.
+	var role string
+	var unsafe bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT current_user, rolsuper OR rolbypassrls OR EXISTS (
+			SELECT FROM pg_class c
+			WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+			AND pg_has_role(current_user, c.relowner, 'MEMBER'))
+		FROM pg_roles WHERE rolname = current_user`).Scan(&role, &unsafe)
+	if err != nil {
+		return fmt.Errorf("connect to the database: %w", err)
+	}
+	if unsafe {
+		return fmt.Errorf("refusing to start: database role %q can bypass tenant isolation; use %s", role, database.AppRole)
+	}
+
+	want, err := database.LatestVersion()
+	if err != nil {
+		return err
+	}
+	var got int
+	if err := s.pool.QueryRow(ctx, `SELECT coalesce(max(version), 0) FROM schema_migration`).Scan(&got); err != nil {
+		return fmt.Errorf("the database is not set up; run \"openfmr migrate\": %w", err)
+	}
+	if got != want {
+		return fmt.Errorf("the database is at version %d but this program needs %d; run \"openfmr migrate\"", got, want)
+	}
+	return nil
+}
+
+// LookupIssuer returns the tenant and the token audience it expects from this issuer.
+// It returns [ErrNotFound] unless the tenant is active and the issuer is registered for it.
+func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, string, error) {
+	t := Tenant{Slug: slug}
+	var audience string
+	err := s.pool.QueryRow(ctx, `
+		SELECT t.tenant_id, i.audience FROM tenant t JOIN tenant_issuer i USING (tenant_id)
+		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &audience)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Tenant{}, "", ErrNotFound
+	}
+	return t, audience, err
+}
+
+// Tx is one database transaction that can only see one tenant.
+type Tx struct {
+	tx     pgx.Tx
+	tenant int
+}
+
+// InTenant runs fn in a transaction for one tenant. If fn returns an error, nothing is saved.
+func (s *Store) InTenant(ctx context.Context, t Tenant, fn func(*Tx) error) error {
+	if t.id == 0 {
+		return errors.New("store: no tenant")
+	}
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// "true" limits the setting to this transaction, so the next request
+		// to use this connection does not inherit it.
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, strconv.Itoa(t.id)); err != nil {
+			return err
+		}
+		return fn(&Tx{tx: tx, tenant: t.id})
+	})
+}
+
+// now is the time to record for a change. FHIR clients commonly handle milliseconds.
+func now() time.Time { return time.Now().UTC().Truncate(time.Millisecond) }
