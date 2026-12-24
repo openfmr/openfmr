@@ -15,6 +15,11 @@ func runTenant(ctx context.Context, args []string, out io.Writer) error {
 	const help = `Usage:
   openfmr tenant create -slug clinic -name "City Clinic"
   openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
+
+Options of add-issuer. Adding the same issuer again changes only what you name:
+  -users listed          its users reach only the patients that "openfmr access" gives them (normal)
+  -users all             its users reach every patient, unless "openfmr access" says otherwise
+  -patient-claim name    the token claim that holds the patient id for patient/ scopes (normal: patient)
 `
 	if len(args) == 0 || (args[0] != "create" && args[0] != "add-issuer") {
 		fmt.Fprint(out, help)
@@ -23,16 +28,22 @@ func runTenant(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("tenant "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
 	slug := flags.String("slug", "", "short name used in the web address")
-	var name, issuer, audience string
+	var name, issuer, audience, users, claim string
 	if args[0] == "create" {
 		flags.StringVar(&name, "name", "", "full name")
 	} else {
 		flags.StringVar(&issuer, "issuer", "", "address of the OpenID Connect login server")
 		flags.StringVar(&audience, "audience", "", "audience its tokens must name")
+		flags.StringVar(&users, "users", "", "listed or all: which patients user/ scopes reach")
+		flags.StringVar(&claim, "patient-claim", "", "token claim that holds the patient id for patient/ scopes")
 	}
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
+		return errUsage
+	}
+	if users != "" && users != "listed" && users != "all" {
+		fmt.Fprintln(out, "-users must be listed or all")
 		return errUsage
 	}
 
@@ -49,6 +60,9 @@ func runTenant(ctx context.Context, args []string, out io.Writer) error {
 		err = database.CreateTenant(ctx, conn, *slug, name)
 	} else {
 		err = database.AddIssuer(ctx, conn, *slug, issuer, audience)
+		if err == nil {
+			err = database.SetIssuerAccess(ctx, conn, *slug, issuer, users, claim)
+		}
 	}
 	if err == nil {
 		fmt.Fprintln(out, "done")

@@ -58,6 +58,7 @@ Some parameters join two or three values with `$`. All of them must be true of t
 - Two conditions through the same link may be met by two different linked records. This matters when a record has several: `_has:Observation:patient:code=x&_has:Observation:patient:date=2026` finds a patient with an `x` result from any year and another result from 2026. FHIR defines it this way.
 - Without a type, a link is followed to every type that has the parameter. If there are more than 10, you must name one.
 - Your token must allow searching every type that is looked at.
+- If you are [limited to some patients](access.md), linked records of other patients are ignored, as if they did not exist.
 - Some parameters, such as `questionnaire`, hold the web address of a definition. They can't be followed.
 
 ## The answer

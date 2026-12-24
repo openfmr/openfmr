@@ -15,7 +15,7 @@ func TestOldDictionariesKeepWorking(t *testing.T) {
 	s, a, _ := open(t)
 	save := func(s *Store, active bool) (r Record) {
 		t.Helper()
-		err := s.InTenant(t.Context(), a, func(tx *Tx) (err error) {
+		err := s.InTenant(t.Context(), a, everyone, func(tx *Tx) (err error) {
 			r, _, err = tx.Update(t.Context(), "Patient", "p", Document{
 				Object: fhir.Object{"resourceType": "Patient", "active": active}, Values: &search.Values{},
 			}, nil)
@@ -39,7 +39,7 @@ func TestOldDictionariesKeepWorking(t *testing.T) {
 	defer restarted.Close()
 	second := save(restarted, false)
 
-	err = restarted.InTenant(t.Context(), a, func(tx *Tx) error {
+	err = restarted.InTenant(t.Context(), a, everyone, func(tx *Tx) error {
 		var dicts int
 		if err := tx.tx.QueryRow(t.Context(), `SELECT count(DISTINCT dict_id) FROM resource_version`).Scan(&dicts); err != nil {
 			return err
@@ -64,7 +64,7 @@ func TestOldDictionariesKeepWorking(t *testing.T) {
 func TestCompressionIsWorthIt(t *testing.T) {
 	s, a, _ := open(t)
 	content := []byte(`{"active":true,"birthDate":"1984-07-19","gender":"female","id":"01a2a669-9837-74c8-9150-ace8d56a07b7","identifier":[{"system":"https://hospital.example/mrn","value":"MRN-88213"}],"meta":{"lastUpdated":"2026-12-24T10:00:00.000Z","versionId":"1"},"name":[{"family":"Gurung","given":["Maya"],"use":"official"}],"resourceType":"Patient","telecom":[{"system":"phone","use":"mobile","value":"5550100"}]}`)
-	err := s.InTenant(context.Background(), a, func(tx *Tx) error {
+	err := s.InTenant(context.Background(), a, everyone, func(tx *Tx) error {
 		c, err := tx.codecs.newest(t.Context(), tx.tx)
 		if err != nil {
 			return err

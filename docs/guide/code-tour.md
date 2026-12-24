@@ -6,7 +6,7 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 
 | Folder | What it does |
 |---|---|
-| `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `serve`, `version` |
+| `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `access`, `serve`, `version` |
 | `internal/server` | Turns HTTP requests into actions, and results into answers |
 | `internal/auth` | Checks tokens and what they allow |
 | `internal/fhir` | Reads FHIR JSON and checks it against the official definitions |
@@ -24,8 +24,8 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 1. `serveFHIR` in `internal/server/server.go` receives it and gives it a request id.
 2. `Authenticate` in `internal/auth/auth.go` reads which login server the token names, checks that this tenant trusts it, and only then checks the signature. The result says who is calling and for which tenant.
 3. `handle` works out the action with `route`, checks the scope with `Can`, and reads the body.
-4. `InTenant` in `internal/store/store.go` opens a database transaction for that one tenant.
-5. `update` calls `Tx.Update` in `internal/store/resource.go`, which locks the record, compares versions, and saves the new one.
+4. `InTenant` in `internal/store/store.go` opens a database transaction for that one tenant, and `findAccess` in `access.go` works out [which patients the caller may reach](access.md).
+5. `update` calls `Tx.Update` in `internal/store/resource.go`, which checks that the caller may see the record, locks it, compares versions, and saves the new one.
 6. The audit record is saved **in the same transaction**. If that fails, the update is undone.
 7. Only after the transaction is saved is the answer sent.
 
@@ -68,6 +68,8 @@ if err != nil {
 ## Rules to keep
 
 - Never add a way to reach tenant data without `InTenant`.
+- Every query that finds records must leave out those the caller may not see. In a search, add `b.access(...)` for every resource type the query touches; elsewhere use `find`, or `current` and `owns` in `access.go`. Add the case to `access_test.go` in `internal/server`.
+- A record the caller may not see must give the same answer as one that does not exist.
 - Never save or show anything outside the transaction that holds its audit record.
 - Never put patient data or tokens in logs or error messages.
 - Never edit a migration that has been released. Add a new file.

@@ -148,7 +148,7 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 				if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1::int::text, true)`, tn.ID); err != nil {
 					return err
 				}
-				t := &Tx{tx: tx, tenant: tn.ID, params: params}
+				t := &Tx{tx: tx, tenant: tn.ID, params: params, access: access{all: true}}
 				n, err := t.reindexSome(ctx, resourceType, base, zone, &last)
 				total, more = total+n, n > 0
 				return err
@@ -207,14 +207,22 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 		if err := errors.Join(t.clearIndex(ctx, r.RID), t.saveIndex(ctx, r.RID, resourceType, x)); err != nil {
 			return 0, fmt.Errorf("%s/%s: %w", resourceType, r.ID, err)
 		}
+		// The rules for reading the current version and for reading it from history must agree.
+		if _, err := t.tx.Exec(ctx, `UPDATE resource_version v SET patients = $3 FROM resource r
+			WHERE r.tenant_id = $1 AND r.rid = $2 AND v.tenant_id = $1 AND v.rid = $2 AND v.version_id = r.version_id`,
+			t.tenant, r.RID, x.compartment(resourceType, r.RID)); err != nil {
+			return 0, err
+		}
 	}
 	return len(list), nil
 }
 
-// patientRows finds the row numbers of patients, including deleted ones.
+// patientRows finds the row numbers of patients that the caller may reach, including deleted ones.
 func (t *Tx) patientRows(ctx context.Context, ids []string) (map[string]int64, error) {
 	found := map[string]int64{}
-	rows, err := t.tx.Query(ctx, `SELECT id, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2)`, t.tenant, ids)
+	args := []any{t.tenant, ids}
+	rows, err := t.tx.Query(ctx, `SELECT r.id, r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = 'Patient' AND r.id = ANY($2)`+
+		t.access.onlyPatients(adder(&args)), args...)
 	if err != nil {
 		return nil, err
 	}

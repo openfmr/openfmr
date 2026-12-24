@@ -232,3 +232,20 @@ func TestExtract(t *testing.T) {
 		t.Errorf("tokens = %v", v.Tokens)
 	}
 }
+
+// If a parameter that says whose record it is were missing, limited callers could see too much.
+func TestEveryPatientParameterIsKnown(t *testing.T) {
+	n := 0
+	for line := range strings.Lines(parametersText) {
+		f := strings.Split(strings.TrimSpace(line), "\t")
+		if f[0] != "@patient" || f[1] == "Patient" || !fhir.IsType(f[1]) {
+			continue
+		}
+		if n++; len(compartment[f[1]]) != len(strings.Split(f[2], "|")) {
+			t.Errorf("%s: not all of %s are known", f[1], f[2])
+		}
+	}
+	if n < 60 {
+		t.Errorf("only %d types", n)
+	}
+}

@@ -109,7 +109,7 @@ func (b *builder) linkedRows(to *search.Linked, limit int) string {
 	var branches []string
 	add := func(alias, table, id, where string) {
 		branches = append(branches, "(SELECT "+alias+".rid, "+id+", "+alias+".s_patient FROM "+table+" "+alias+" WHERE "+alias+".tenant_id = $1 AND "+
-			alias+".res_type = $2"+where+" LIMIT "+b.arg(limit)+")")
+			alias+".res_type = $2"+where+b.access(to.Type, alias)+" LIMIT "+b.arg(limit)+")")
 	}
 	if !leads(&to.Clause) {
 		add("r", "resource", "r.id", " AND NOT r.deleted AND "+b.clause(&to.Clause, "r"))
@@ -169,7 +169,9 @@ func (b *builder) linkEach(c *search.Clause, to *search.Linked, alias string) st
 		return "EXISTS (SELECT 1 FROM " + from + " WHERE " + where + " OFFSET 0)"
 	}
 	// This is a function because the arguments must only be added when they are used.
-	matches := func() string { return " AND NOT " + l + ".deleted AND " + b.clause(&to.Clause, l) }
+	matches := func() string {
+		return " AND NOT " + l + ".deleted AND " + b.clause(&to.Clause, l) + b.access(to.Type, l)
+	}
 
 	if !c.Link.Back {
 		if inPatientColumn(c, to.Type) {
@@ -193,7 +195,8 @@ func (b *builder) linkEach(c *search.Clause, to *search.Linked, alias string) st
 	var any []string // the indexes hold the patient and the code together
 	for _, v := range to.Clause.Values {
 		if main, extra, ok := b.lead(v, l, l+"x"); ok {
-			any = append(any, exists("resource "+l, about(l)+main), exists("resource_extra_code "+l+"x", about(l+"x")+extra))
+			any = append(any, exists("resource "+l, about(l)+main+b.access(to.Type, l)),
+				exists("resource_extra_code "+l+"x", about(l+"x")+extra+b.access(to.Type, l+"x")))
 		}
 	}
 	if len(any) == 0 {

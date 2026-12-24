@@ -75,8 +75,14 @@ func (i *Issuer) Register(mux *http.ServeMux) error {
 	mux.HandleFunc("GET "+u.Path+"/keys", localOnly(func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{i.key.Public()}})
 	}))
-	mux.HandleFunc("POST "+u.Path+"/token", localOnly(func(w http.ResponseWriter, _ *http.Request) {
-		token, err := i.Token(nil)
+	mux.HandleFunc("POST "+u.Path+"/token", localOnly(func(w http.ResponseWriter, r *http.Request) {
+		claims := map[string]any{} // whatever the developer wants to try
+		for _, name := range []string{"scope", "sub", "patient"} {
+			if v := r.PostFormValue(name); v != "" {
+				claims[name] = v
+			}
+		}
+		token, err := i.Token(claims)
 		if err != nil {
 			http.Error(w, "could not make a token", http.StatusInternalServerError)
 			return

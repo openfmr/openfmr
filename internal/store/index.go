@@ -75,9 +75,23 @@ func (t *Tx) clearIndex(ctx context.Context, rid int64) error {
 	return t.tx.SendBatch(ctx, batch).Close()
 }
 
+// compartment returns the row numbers of the patients whose record this resource is part of.
+func (x *indexer) compartment(resourceType string, rid int64) []int64 {
+	list := []int64{}
+	if resourceType == "Patient" {
+		list = append(list, rid)
+	}
+	for _, id := range x.values.Compartment {
+		if n, ok := x.patients[id]; ok && !slices.Contains(list, n) {
+			list = append(list, n)
+		}
+	}
+	return list
+}
+
 // saveIndex adds a resource's rows to the index tables.
 func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *indexer) error {
-	v, systems, patients := x.values, x.systems, x.patients
+	v, systems := x.values, x.systems
 	batch := &pgx.Batch{}
 	param := func(code string) int { return t.params.id(resourceType, code) }
 	for i, c := range v.Codes {
@@ -91,16 +105,7 @@ func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *i
 			t.tenant, rid, resourceType, systems[c.System], c.Code, repeated, x.patient, x.start, x.end, x.wide, x.low, x.high)
 	}
 
-	compartment := []int64{}
-	if resourceType == "Patient" {
-		compartment = append(compartment, rid)
-	}
-	for _, id := range v.Compartment {
-		if n, ok := patients[id]; ok && !slices.Contains(compartment, n) {
-			compartment = append(compartment, n)
-		}
-	}
-	if len(compartment) > 0 {
+	if compartment := x.compartment(resourceType, rid); len(compartment) > 0 {
 		batch.Queue(`INSERT INTO resource_compartment (tenant_id, patient_rid, rid) SELECT $1, p, $2 FROM unnest($3::bigint[]) p`,
 			t.tenant, rid, compartment)
 	}

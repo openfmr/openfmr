@@ -14,6 +14,8 @@ import (
 
 const testIssuer = "https://login.example.org"
 
+var everyone = Caller{AllPatients: true}
+
 // open returns a store with two tenants, "a" and "b".
 func open(t *testing.T) (s *Store, a, b Tenant) {
 	t.Helper()
@@ -69,13 +71,19 @@ var oneRow = []string{
 	`INSERT INTO audit_patient (tenant_id, patient_id, occurred_at, audit_id) VALUES (1, 'p', now(), gen_random_uuid())`,
 }
 
+// readOnly is the same for the tables that the server may only read.
+var readOnly = []string{
+	`INSERT INTO access_user (tenant_id, issuer, subject, all_patients) VALUES (1, 'https://login.example.org', 's', false)`,
+	`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, (SELECT max(user_id) FROM access_user), rid FROM resource`,
+}
+
 func TestTenantsCannotReachEachOther(t *testing.T) {
 	s, a, b := open(t)
 	ctx := t.Context()
 	if a.id != 1 {
 		t.Fatalf("tenant a has id %d; oneRow expects 1", a.id)
 	}
-	err := s.InTenant(ctx, a, func(tx *Tx) error {
+	err := s.InTenant(ctx, a, everyone, func(tx *Tx) error {
 		for _, sql := range oneRow {
 			if _, err := tx.tx.Exec(ctx, sql); err != nil {
 				return fmt.Errorf("%s: %w", sql, err)
@@ -87,11 +95,22 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	admin := testdb.Connect(t, strings.Replace(ownerURL(s), database.OwnerRole+":test@", "postgres:test@", 1))
+	for _, sql := range readOnly {
+		if _, err := admin.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+		err := s.InTenant(ctx, a, everyone, func(tx *Tx) error { _, err := tx.tx.Exec(ctx, sql); return err })
+		if err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("the server changed who may reach what: %s: %v", sql, err)
+		}
+	}
+
 	rows, _ := s.pool.Query(ctx, `SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id'
 		WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relrowsecurity`)
 	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil || len(tables) != len(oneRow) {
-		t.Fatalf("protected tables = %v (%v); add a row to oneRow for each", tables, err)
+	if err != nil || len(tables) != len(oneRow)+len(readOnly) {
+		t.Fatalf("protected tables = %v (%v); add a row to oneRow or readOnly for each", tables, err)
 	}
 
 	count := func(q interface {
@@ -107,20 +126,20 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 		if n := count(queryFunc(func(sql string) pgx.Row { return s.pool.QueryRow(ctx, sql) }), table); n != 0 {
 			t.Errorf("%s: %d rows visible with no tenant set", table, n)
 		}
-		_ = s.InTenant(ctx, a, func(tx *Tx) error {
+		_ = s.InTenant(ctx, a, everyone, func(tx *Tx) error {
 			if n := count(queryFunc(func(sql string) pgx.Row { return tx.tx.QueryRow(ctx, sql) }), table); n != 1 {
 				t.Errorf("%s: tenant a sees %d rows, want its own 1", table, n)
 			}
 			return nil
 		})
-		_ = s.InTenant(ctx, b, func(tx *Tx) error {
+		_ = s.InTenant(ctx, b, everyone, func(tx *Tx) error {
 			if n := count(queryFunc(func(sql string) pgx.Row { return tx.tx.QueryRow(ctx, sql) }), table); n != 0 {
 				t.Errorf("%s: tenant b sees %d rows of tenant a", table, n)
 			}
 			return nil
 		})
 		// Deleting is either refused outright or finds nothing to delete.
-		_ = s.InTenant(ctx, b, func(tx *Tx) error {
+		_ = s.InTenant(ctx, b, everyone, func(tx *Tx) error {
 			tag, err := tx.tx.Exec(ctx, `DELETE FROM `+table)
 			if err == nil && tag.RowsAffected() != 0 {
 				t.Errorf("%s: tenant b deleted %d rows of tenant a", table, tag.RowsAffected())
@@ -134,12 +153,12 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 		sql = strings.Replace(sql, "SELECT 1, rid", "SELECT 1, r", 1)
 		sql = strings.Replace(sql, "SELECT 1, r, rid", "SELECT 1, r, r", 1)
 		sql = strings.Replace(sql, "FROM resource", "FROM (VALUES (1)) x(r)", 1)
-		err := s.InTenant(ctx, b, func(tx *Tx) error { _, err := tx.tx.Exec(ctx, sql); return err })
+		err := s.InTenant(ctx, b, everyone, func(tx *Tx) error { _, err := tx.tx.Exec(ctx, sql); return err })
 		if err == nil || !strings.Contains(err.Error(), "row-level security") {
 			t.Errorf("tenant b wrote as tenant a: %s: %v", sql, err)
 		}
 	}
-	err = s.InTenant(ctx, b, func(tx *Tx) error {
+	err = s.InTenant(ctx, b, everyone, func(tx *Tx) error {
 		tag, err := tx.tx.Exec(ctx, `UPDATE resource SET version_id = 9`)
 		if tag.RowsAffected() != 0 {
 			t.Error("tenant b updated a row of tenant a")
@@ -163,7 +182,7 @@ func TestHistoryAndAuditAreInsertOnly(t *testing.T) {
 		`UPDATE audit_event SET action = 'x'`, `DELETE FROM audit_event`, `DELETE FROM audit_patient`,
 		`UPDATE audit_patient SET patient_id = 'x'`, `SELECT FROM audit_event_default`, `DELETE FROM resource`,
 	} {
-		err := s.InTenant(t.Context(), a, func(tx *Tx) error { _, err := tx.tx.Exec(t.Context(), sql); return err })
+		err := s.InTenant(t.Context(), a, everyone, func(tx *Tx) error { _, err := tx.tx.Exec(t.Context(), sql); return err })
 		if err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("%s: %v", sql, err)
 		}
@@ -188,7 +207,7 @@ func TestConnectionCarriesNothingOver(t *testing.T) {
 	}
 	for _, tenant := range []Tenant{a, b, a} {
 		for _, result := range []error{nil, errors.New("roll back")} {
-			_ = one.InTenant(t.Context(), tenant, func(tx *Tx) error {
+			_ = one.InTenant(t.Context(), tenant, everyone, func(tx *Tx) error {
 				got := setting(queryFunc(func(sql string) pgx.Row { return tx.tx.QueryRow(t.Context(), sql) }))
 				if got != fmt.Sprint(tenant.id) {
 					t.Errorf("tenant setting = %q, want %d", got, tenant.id)
@@ -204,7 +223,7 @@ func TestConnectionCarriesNothingOver(t *testing.T) {
 
 func TestInTenantNeedsATenant(t *testing.T) {
 	s, _, _ := open(t)
-	err := s.InTenant(t.Context(), Tenant{}, func(*Tx) error { t.Error("fn ran without a tenant"); return nil })
+	err := s.InTenant(t.Context(), Tenant{}, everyone, func(*Tx) error { t.Error("fn ran without a tenant"); return nil })
 	if err == nil {
 		t.Error("no error")
 	}
