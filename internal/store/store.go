@@ -22,7 +22,8 @@ var ErrNotFound = errors.New("not found")
 
 // Store is safe to use from many requests at once.
 type Store struct {
-	pool *pgxpool.Pool
+	pool   *pgxpool.Pool
+	codecs *codecs
 }
 
 // Tenant is a tenant that exists. Its number is private to this package,
@@ -50,7 +51,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool}
+	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}}
 	if err := s.check(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -113,6 +114,7 @@ func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, 
 type Tx struct {
 	tx     pgx.Tx
 	tenant int
+	codecs *codecs
 }
 
 // InTenant runs fn in a transaction for one tenant. If fn returns an error, nothing is saved.
@@ -126,7 +128,7 @@ func (s *Store) InTenant(ctx context.Context, t Tenant, fn func(*Tx) error) erro
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, strconv.Itoa(t.id)); err != nil {
 			return err
 		}
-		return fn(&Tx{tx: tx, tenant: t.id})
+		return fn(&Tx{tx: tx, tenant: t.id, codecs: s.codecs})
 	})
 }
 

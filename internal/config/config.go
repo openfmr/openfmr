@@ -12,6 +12,12 @@ const (
 	AdminDatabaseURL = "OPENFMR_ADMIN_DATABASE_URL" // optional: lets "migrate" create the roles and database
 	OwnerDatabaseURL = "OPENFMR_OWNER_DATABASE_URL" // role openfmr_owner: management commands
 	DatabaseURL      = "OPENFMR_DATABASE_URL"       // role openfmr_app: the running server
+
+	// PublicURL is the address clients use, such as https://fhir.example.org.
+	PublicURL = "OPENFMR_PUBLIC_URL"
+	// Listen is the address the server listens on. The default is only reachable from this computer.
+	Listen        = "OPENFMR_LISTEN"
+	DefaultListen = "127.0.0.1:8080"
 )
 
 // Require returns a setting, or an error that names it when it is missing.

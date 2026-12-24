@@ -35,6 +35,11 @@ func open(t *testing.T) (s *Store, a, b Tenant) {
 	return s, lookup(t, s, "aa"), lookup(t, s, "bb")
 }
 
+// ownerURL connects to the same database as the owner role.
+func ownerURL(s *Store) string {
+	return strings.Replace(s.pool.Config().ConnString(), database.AppRole, database.OwnerRole, 1)
+}
+
 func lookup(t *testing.T, s *Store, slug string) Tenant {
 	t.Helper()
 	tenant, _, err := s.LookupIssuer(t.Context(), slug, testIssuer)
@@ -67,7 +72,7 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 	if a.id != 1 {
 		t.Fatalf("tenant a has id %d; oneRow expects 1", a.id)
 	}
-	owner := testdb.Connect(t, strings.Replace(s.pool.Config().ConnString(), database.AppRole, database.OwnerRole, 1))
+	owner := testdb.Connect(t, ownerURL(s))
 	if _, err := owner.Exec(ctx, `INSERT INTO search_param (res_type, code, kind, expression) VALUES ('Patient', 'x', 'token', 'x')`); err != nil {
 		t.Fatal(err)
 	}
