@@ -21,7 +21,7 @@ func (s *Server) metadata(r *request) *response {
 	links, backLinks := map[string][]any{}, map[string][]any{}
 	for _, typ := range fhir.Types {
 		for _, p := range search.Params(typ) {
-			if p.Kind != search.Reference {
+			if !p.Links {
 				continue
 			}
 			link := typ + ":" + p.Code

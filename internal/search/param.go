@@ -46,6 +46,10 @@ type Param struct {
 	Expands  []string // this parameter means any of these others, and stores nothing itself
 	Targets  []string // the resource types a reference may point to; empty means any
 
+	// Links says that a reference names a record by its type and id, so that it can be
+	// followed. The others give the web address of a definition, such as a questionnaire.
+	Links bool
+
 	expression *fhir.Expression
 	fold       bool // ignore upper and lower case in a token
 	deceased   bool // needs its own rule
@@ -152,6 +156,7 @@ func init() {
 				p.Targets = []string{"Patient"} // the official list also has Group, which can't match
 			}
 			p.fold = slices.Contains([]string{"telecom", "phone", "email"}, p.Code)
+			p.Links = p.Kind == Reference && links(f[3])
 			p.deceased = p.Type == "Patient" && p.Code == "deceased"
 			add(p)
 		}
@@ -163,6 +168,20 @@ func init() {
 		}
 		promote(typ)
 	}
+}
+
+// links reports whether an expression finds elements of the type Reference.
+func links(expression string) bool {
+	for _, part := range strings.Split(expression, " | ") {
+		if strings.HasSuffix(part, " as Reference)") || part == "Consent.source" {
+			return true
+		}
+		path, _, _ := strings.Cut(part, ".where(")
+		if fhir.TypeOf(path) == "Reference" {
+			return true
+		}
+	}
+	return false
 }
 
 func add(p *Param) {

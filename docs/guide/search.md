@@ -28,6 +28,22 @@ Every record type has the search parameters that FHIR R4 defines for it, except 
 
 Dates, numbers and quantities accept `eq` `ne` `gt` `ge` `lt` `le` `sa` `eb` `ap` before the value. Most parameters also accept `:missing=true` or `false`.
 
+## Searching through linked records
+
+| To find | Search |
+|---|---|
+| Observations of patients named Rai | `Observation?patient.name=rai` |
+| The same, when the link could lead to several types | `Observation?subject:Patient.name=rai` |
+| Observations from finished encounters with a doctor named Sharma | `Observation?encounter.status=finished&encounter.practitioner.family=sharma` |
+| Patients who have a haemoglobin result | `Patient?_has:Observation:patient:code=http://loinc.org\|718-7` |
+
+- `_has:Observation:patient:code` means: there is an Observation, whose `patient` is this record, with this `code`.
+- Up to 3 links can be followed, one after the other, in either direction.
+- Two conditions through the same link may be met by two different linked records. This matters when a record has several: `_has:Observation:patient:code=x&_has:Observation:patient:date=2026` finds a patient with an `x` result from any year and another result from 2026. FHIR defines it this way.
+- Without a type, a link is followed to every type that has the parameter. If there are more than 10, you must name one.
+- Your token must allow searching every type that is looked at.
+- Some parameters, such as `questionnaire`, hold the web address of a definition. They can't be followed.
+
 ## The answer
 
 | Parameter | Meaning |
@@ -45,4 +61,4 @@ To get more, follow the link named `next` until there is none. Don't build these
 
 ## Not built yet
 
-Searching through a linked record (`patient.name`, `_has`), composite parameters (two values in one, such as `code-value-quantity`), `near`, `phonetic`, `_text`, `_content`, `_include=*`, `:text`, sorting by other values, several sort orders, and `_elements`.
+Composite parameters (two values in one, such as `code-value-quantity`), `near`, `phonetic`, `_text`, `_content`, `_include=*`, `:text`, sorting by other values, several sort orders, and `_elements`.

@@ -42,6 +42,13 @@ func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A condition on a linked record tells the caller something about that record.
+	for _, typ := range q.LinkedTypes() {
+		if !r.principal.Can(auth.Search, typ) {
+			return nil, &problem{http.StatusForbidden, "forbidden", "this search looks at " + typ +
+				" records, which your token does not allow; name one type, such as subject:Patient.name", nil}
+		}
+	}
 	// Included records need the same permission as searching for them directly.
 	for _, i := range q.Includes {
 		for _, typ := range i.Types() {
