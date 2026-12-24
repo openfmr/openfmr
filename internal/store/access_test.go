@@ -112,3 +112,37 @@ func TestZeroCallerReachesNothing(t *testing.T) {
 		t.Error("the zero value of access is not limited")
 	}
 }
+
+// A search with several codes reads its results in a second query. A record that moved to
+// another patient after the first one must not be in it.
+func TestSecondQueryChecksAccess(t *testing.T) {
+	s, a, _ := open(t)
+	ctx := t.Context()
+	var rids []int64
+	err := s.InTenant(ctx, a, everyone, func(tx *Tx) error {
+		for _, id := range []string{"p1", "p2"} {
+			if _, _, err := tx.Update(ctx, "Patient", id, Document{Object: fhir.Object{"resourceType": "Patient"}, Values: &search.Values{}}, nil); err != nil {
+				return err
+			}
+		}
+		return tx.tx.QueryRow(ctx, `SELECT array_agg(rid ORDER BY id) FROM resource`).Scan(&rids)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		caller Caller
+		want   int
+	}{{everyone, 2}, {Caller{AllPatients: true, OnePatient: true, Patient: "p2"}, 1}} {
+		err := s.InTenant(ctx, a, tt.caller, func(tx *Tx) error {
+			rows, err := tx.fetchRows(ctx, &builder{tx: tx, q: &search.Query{Type: "Patient"}, typ: "Patient"}, rids)
+			if err == nil && (len(rows) != tt.want || rows[len(rows)-1].id != "p2") {
+				t.Errorf("found %v, want %d", rows, tt.want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}

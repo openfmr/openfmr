@@ -214,28 +214,32 @@ func (t *Tx) fetch(ctx context.Context, b *builder, s segment) ([]row, error) {
 
 	// The same resource can match more than one code. Every branch returned enough rows,
 	// so after removing repeats the first ones are still the right ones.
-	seen := map[int64]int{}
 	var rids []int64
 	for _, x := range list {
-		if _, ok := seen[x.rid]; !ok && len(rids) < s.limit {
-			seen[x.rid] = len(rids)
+		if !slices.Contains(rids, x.rid) && len(rids) < s.limit {
 			rids = append(rids, x.rid)
 		}
 	}
+	return t.fetchRows(ctx, b, rids)
+}
+
+// fetchRows reads the rows of an earlier query, in the same order. It checks access again,
+// because a record may have moved to another patient since then.
+func (t *Tx) fetchRows(ctx context.Context, b *builder, rids []int64) ([]row, error) {
 	args := []any{t.tenant, rids}
 	where := ""
-	if t.access.limited(b.typ) { // again, because a record may have changed since the first query
+	if t.access.limited(b.typ) {
 		where = " AND " + t.access.owns("r.rid", adder(&args))
 	}
-	rows, err = t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, r.rid, r.id, convert_to(r.content::text, 'UTF8') FROM resource r
+	rows, err := t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, r.rid, r.id, convert_to(r.content::text, 'UTF8') FROM resource r
 		WHERE r.tenant_id = $1 AND r.rid = ANY($2)`+where, args...)
 	if err != nil {
 		return nil, err
 	}
-	list = make([]row, len(rids))
+	list := make([]row, len(rids))
 	var x row
 	_, err = pgx.ForEachRow(rows, []any{&x.key, &x.rid, &x.id, &x.content}, func() error {
-		list[seen[x.rid]] = x
+		list[slices.Index(rids, x.rid)] = x
 		x = row{}
 		return nil
 	})
