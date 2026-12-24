@@ -19,6 +19,7 @@ import (
 	"github.com/openfmr/openfmr/internal/config"
 	"github.com/openfmr/openfmr/internal/database"
 	"github.com/openfmr/openfmr/internal/devlogin"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 const (
@@ -66,7 +67,7 @@ func runDev(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	publicURL := "http://" + listener.Addr().String()
-	if err := prepareDevTenant(ctx, ownerURL, publicURL+"/dev"); err != nil {
+	if err := prepareDevTenant(ctx, ownerURL, publicURL); err != nil {
 		return err
 	}
 	issuer, err := devlogin.New(publicURL + "/dev")
@@ -89,13 +90,16 @@ Press Ctrl+C to stop.
 	return serve(ctx, listener, appURL, publicURL, mux)
 }
 
-func prepareDevTenant(ctx context.Context, ownerURL, issuer string) error {
+func prepareDevTenant(ctx context.Context, ownerURL, publicURL string) error {
 	conn, err := database.ConnectOwner(ctx, ownerURL)
 	if err != nil {
 		return err
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	if _, err := database.Migrate(ctx, conn); err != nil {
+		return err
+	}
+	if err := store.PrepareSearch(ctx, conn, publicURL, func(string) {}); err != nil {
 		return err
 	}
 	var exists bool
@@ -107,7 +111,7 @@ func prepareDevTenant(ctx context.Context, ownerURL, issuer string) error {
 			return err
 		}
 	}
-	return database.AddIssuer(ctx, conn, devTenant, issuer, devlogin.Audience)
+	return database.AddIssuer(ctx, conn, devTenant, publicURL+"/dev", devlogin.Audience)
 }
 
 // startPostgres starts the development database, or finds it already running,

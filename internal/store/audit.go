@@ -17,6 +17,7 @@ type AuditEntry struct {
 	ResourceType string
 	ResourceID   string
 	Version      int64
+	Query        string   // what was searched for
 	Patients     []string // ids of the patients concerned
 }
 
@@ -29,13 +30,13 @@ func (t *Tx) Audit(ctx context.Context, e AuditEntry) error {
 	_, err := t.tx.Exec(ctx, `
 		WITH event AS (
 			INSERT INTO audit_event (tenant_id, request_id, issuer, subject, client_id, source_ip,
-				action, outcome, res_type, res_id, version_id)
-			VALUES ($1, $2, $3, $4, nullif($5, ''), $6, $7, $8, nullif($9, ''), nullif($10, ''), nullif($11::bigint, 0))
+				action, outcome, res_type, res_id, version_id, query)
+			VALUES ($1, $2, $3, $4, nullif($5, ''), $6, $7, $8, nullif($9, ''), nullif($10, ''), nullif($11::bigint, 0), nullif($13, ''))
 			RETURNING tenant_id, occurred_at, audit_id
 		)
 		INSERT INTO audit_patient (tenant_id, occurred_at, audit_id, patient_id)
 		SELECT DISTINCT event.*, p FROM event, unnest($12::text[]) p`,
 		t.tenant, e.RequestID, e.Issuer, e.Subject, e.ClientID, ip,
-		e.Action, e.Outcome, e.ResourceType, e.ResourceID, e.Version, e.Patients)
+		e.Action, e.Outcome, e.ResourceType, e.ResourceID, e.Version, e.Patients, e.Query)
 	return err
 }

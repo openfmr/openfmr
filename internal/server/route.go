@@ -15,10 +15,14 @@ import (
 func route(r *request) (action, error) {
 	parts := strings.Split(r.PathValue("rest"), "/")
 	a := action{name: "unsupported"}
-	if parts[0] != "Patient" {
+	if !fhir.IsType(parts[0]) {
 		return a, &problem{http.StatusNotFound, "not-supported", "the server does not support this address yet", nil}
 	}
-	a.typ = "Patient"
+	a.typ = parts[0]
+	if len(parts) == 2 && parts[1] == "_search" && r.Method == "POST" {
+		a.name, a.permission, a.run = "search", auth.Search, (*Server).search
+		return a, nil
+	}
 	if len(parts) > 1 {
 		if !fhir.ValidID(parts[1]) {
 			return a, &problem{http.StatusNotFound, "not-found", "that is not a valid id", nil}
@@ -37,7 +41,8 @@ func route(r *request) (action, error) {
 			a.name, a.permission, a.run = "create", auth.Create, (*Server).create
 			return a, nil
 		case "GET":
-			return a, &problem{http.StatusNotImplemented, "not-supported", "search is not built yet", nil}
+			a.name, a.permission, a.run = "search", auth.Search, (*Server).search
+			return a, nil
 		}
 	case len(parts) == 2:
 		switch method {
@@ -74,12 +79,18 @@ func checkFormat(r *request) error {
 	}
 	if r.Method == "POST" || r.Method == "PUT" {
 		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if r.action.name == "search" {
+			if typ != "application/x-www-form-urlencoded" {
+				return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/x-www-form-urlencoded", nil}
+			}
+			return nil
+		}
 		if typ != "application/fhir+json" && typ != "application/json" {
 			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/fhir+json", nil}
 		}
 	}
 	if r.Header.Get("If-None-Exist") != "" {
-		return &problem{http.StatusNotImplemented, "not-supported", "conditional create needs search, which is not built yet", nil}
+		return &problem{http.StatusNotImplemented, "not-supported", "conditional create is not built yet", nil}
 	}
 	return nil
 }

@@ -1,12 +1,15 @@
 package fhir
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // definitions lists the elements the server knows, written as name:type.
 // A * after the type means the element repeats, a ! means it is required, and a list
 // in brackets gives the only allowed codes.
 //
-// This hand-written table covers Patient only. It will be replaced by the official
+// This hand-written table covers Patient and Observation only. It will be replaced by the official
 // FHIR StructureDefinitions when full validation is built.
 var definitions = parseDefinitions(map[string]string{
 	"Element":         `id:string extension:Extension*`,
@@ -22,6 +25,31 @@ var definitions = parseDefinitions(map[string]string{
 		gender:code(male|female|other|unknown) organization:Reference period:Period`,
 	"Patient.communication": `language:CodeableConcept! preferred:boolean`,
 	"Patient.link":          `other:Reference! type:code!(replaced-by|replaces|refer|seealso)`,
+
+	"Observation": `resourceType:string id:id meta:Meta implicitRules:uri language:code text:Narrative contained:Resource*
+		extension:Extension* modifierExtension:Extension* identifier:Identifier* basedOn:Reference* partOf:Reference*
+		status:code!(registered|preliminary|final|amended|corrected|cancelled|entered-in-error|unknown)
+		category:CodeableConcept* code:CodeableConcept! subject:Reference focus:Reference* encounter:Reference
+		effectiveDateTime:dateTime effectivePeriod:Period effectiveTiming:Timing effectiveInstant:instant issued:instant
+		performer:Reference* valueQuantity:Quantity valueCodeableConcept:CodeableConcept valueString:string
+		valueBoolean:boolean valueInteger:integer valueRange:Range valueRatio:Ratio valueSampledData:SampledData
+		valueTime:time valueDateTime:dateTime valuePeriod:Period dataAbsentReason:CodeableConcept
+		interpretation:CodeableConcept* note:Annotation* bodySite:CodeableConcept method:CodeableConcept
+		specimen:Reference device:Reference referenceRange:Observation.referenceRange* hasMember:Reference*
+		derivedFrom:Reference* component:Observation.component*`,
+	"Observation.referenceRange": `low:Quantity high:Quantity type:CodeableConcept appliesTo:CodeableConcept* age:Range text:string`,
+	"Observation.component": `code:CodeableConcept! valueQuantity:Quantity valueCodeableConcept:CodeableConcept
+		valueString:string valueBoolean:boolean valueInteger:integer valueRange:Range valueRatio:Ratio
+		valueSampledData:SampledData valueTime:time valueDateTime:dateTime valuePeriod:Period
+		dataAbsentReason:CodeableConcept interpretation:CodeableConcept* referenceRange:Observation.referenceRange*`,
+
+	"Timing": `event:dateTime* repeat:Timing.repeat code:CodeableConcept`,
+	"Timing.repeat": `boundsDuration:Quantity boundsRange:Range boundsPeriod:Period count:positiveInt countMax:positiveInt
+		duration:decimal durationMax:decimal durationUnit:code(s|min|h|d|wk|mo|a) frequency:positiveInt
+		frequencyMax:positiveInt period:decimal periodMax:decimal periodUnit:code(s|min|h|d|wk|mo|a)
+		dayOfWeek:code*(mon|tue|wed|thu|fri|sat|sun) timeOfDay:time* when:code* offset:unsignedInt`,
+	"SampledData": `origin:Quantity! period:decimal! factor:decimal lowerLimit:decimal upperLimit:decimal
+		dimensions:positiveInt! data:string`,
 
 	"Meta":            `versionId:id lastUpdated:instant source:uri profile:canonical* security:Coding* tag:Coding*`,
 	"Narrative":       `status:code!(generated|extensions|additional|empty) div:xhtml!`,
@@ -48,17 +76,26 @@ var definitions = parseDefinitions(map[string]string{
 		valueContactPoint:ContactPoint valueHumanName:HumanName valueIdentifier:Identifier valuePeriod:Period
 		valueQuantity:Quantity valueRange:Range valueRatio:Ratio valueReference:Reference valueMeta:Meta
 		valueAge:Quantity valueCount:Quantity valueDistance:Quantity valueDuration:Quantity valueMoney:Any
-		valueSampledData:Any valueSignature:Any valueTiming:Any valueContactDetail:Any valueContributor:Any
+		valueSampledData:SampledData valueSignature:Any valueTiming:Timing valueContactDetail:Any valueContributor:Any
 		valueDataRequirement:Any valueExpression:Any valueParameterDefinition:Any valueRelatedArtifact:Any
 		valueTriggerDefinition:Any valueUsageContext:Any valueDosage:Any`,
 })
 
 // choices are groups of elements of which a record may use only one.
 var choices = map[string][]string{
-	"Patient":    {"deceased", "multipleBirth"},
-	"Extension":  {"value"},
-	"Annotation": {"author"},
+	"Patient":               {"deceased", "multipleBirth"},
+	"Observation":           {"effective", "value"},
+	"Observation.component": {"value"},
+	"Timing.repeat":         {"bounds"},
+	"Extension":             {"value"},
+	"Annotation":            {"author"},
 }
+
+// Types are the resource types the server supports.
+var Types = []string{"Observation", "Patient"}
+
+// IsType reports whether the server supports a resource type.
+func IsType(name string) bool { return slices.Contains(Types, name) }
 
 type element struct {
 	typ      string
@@ -89,8 +126,8 @@ func parseDefinitions(source map[string]string) map[string]map[string]element {
 		if strings.Contains(typ, ".") {
 			base = "BackboneElement"
 		}
-		if typ == "Patient" {
-			continue
+		if IsType(typ) {
+			continue // resources list all their own elements
 		}
 		for name, e := range all[base] {
 			elements[name] = e

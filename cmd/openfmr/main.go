@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"runtime/debug"
 	"syscall"
+	_ "time/tzdata" // tenant time zones must work even where the system has no list of them
 )
 
 // A command is one word after "openfmr", such as "openfmr version".

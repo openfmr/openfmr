@@ -22,11 +22,18 @@ curl -i http://127.0.0.1:8080/demo/fhir/Patient \
   -d '{"resourceType":"Patient","name":[{"family":"Example","given":["Asha"]}]}'
 ```
 
-The answer includes the new id. Read the patient back at `/demo/fhir/Patient/{id}` with the same token. Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres && docker volume rm openfmr-dev-data`.
+The answer includes the new id. Read the patient back at `/demo/fhir/Patient/{id}` with the same token, or search:
+
+```sh
+curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" -H "Authorization: Bearer $TOKEN"
+```
+
+Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres && docker volume rm openfmr-dev-data`.
 
 ## What works today
 
-- Patient: create, read, update, delete, old versions and history
+- Patient and Observation: create, read, update, delete, old versions and history
+- [Search](docs/guide/search.md) by name, identifier, code, date, value and more
 - Several tenants in one database, kept apart by the program and again by PostgreSQL
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/` and `user/` scopes
 - An audit record for every request from an identified caller, saved before the answer is sent
@@ -34,7 +41,7 @@ The answer includes the new id. Read the patient back at `/demo/fhir/Patient/{id
 
 ## What does not work yet
 
-- Search, other resource types, transactions, import and export
+- Other resource types, transactions, import and export
 - Checks against FHIR profiles and code lists
 - Limiting a user to some patients: a `user/` scope gives access to the **whole tenant**
 - Requiring `If-Match` on every update
@@ -51,7 +58,7 @@ Settings are environment variables. OpenFMR needs PostgreSQL 16 or newer.
 | `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
 | `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant` | Database address for the role `openfmr_owner` |
 | `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
-| `OPENFMR_PUBLIC_URL` | `serve` | The address clients use, such as `https://fhir.example.org` |
+| `OPENFMR_PUBLIC_URL` | `serve`, `migrate` | The address clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
 
 ```sh
@@ -63,7 +70,8 @@ openfmr serve
 
 - Give `serve` only `OPENFMR_DATABASE_URL`, never the owner or superuser address.
 - The server speaks plain HTTP, so put a reverse proxy with HTTPS in front of it. Audit records then show the proxy's address as the source.
-- Run `openfmr migrate` with every update, and at least once a year: it also prepares the monthly audit tables.
+- For every update: stop the server, run `openfmr migrate`, then start the new version. Migrating may index existing records again for search.
+- Run `openfmr migrate` at least once a year, because it also prepares the monthly audit tables.
 - `/livez` and `/readyz` are for health checks.
 
 ## Develop

@@ -64,6 +64,9 @@ func start(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	owner := testdb.Connect(t, urls.Owner)
+	if err := store.PrepareSearch(t.Context(), owner, srv.URL, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
 	for _, slug := range []string{"aa", "bb"} {
 		if err := database.CreateTenant(t.Context(), owner, slug, slug); err != nil {
 			t.Fatal(err)
@@ -78,6 +81,13 @@ func start(t *testing.T) *world {
 	}
 	t.Cleanup(db.Close)
 	logs := &syncBuffer{}
+	t.Cleanup(func() {
+		for line := range strings.Lines(logs.String()) {
+			if t.Failed() && strings.Contains(line, "level=ERROR") {
+				t.Log(line)
+			}
+		}
+	})
 	server.New(db, auth.New(db), slog.New(slog.NewTextHandler(logs, nil)), srv.URL, "test").Register(mux)
 
 	w := &world{t: t, url: srv.URL, issuer: issuer, logs: logs}
@@ -370,8 +380,8 @@ func TestRefusedRequests(t *testing.T) {
 	}{
 		{"no token", "GET", path, "", []string{"Authorization: "}, 401},
 		{"unknown tenant", "GET", "/zz/fhir/Patient/" + id, "", nil, 401},
-		{"search", "GET", "/aa/fhir/Patient?name=x", "", nil, 501},
-		{"other type", "GET", "/aa/fhir/Observation/1", "", nil, 404},
+		{"unknown search", "GET", "/aa/fhir/Patient?nmae=x", "", nil, 400},
+		{"other type", "GET", "/aa/fhir/Encounter/1", "", nil, 404},
 		{"bad id", "GET", "/aa/fhir/Patient/a_b", "", nil, 404},
 		{"PATCH", "PATCH", path, "{}", nil, 405},
 		{"XML wanted", "GET", path, "", []string{"Accept: application/fhir+xml"}, 406},

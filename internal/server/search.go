@@ -1,0 +1,85 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/openfmr/openfmr/internal/auth"
+	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
+	"github.com/openfmr/openfmr/internal/store"
+)
+
+// readForm returns the search parameters from the address and, for POST, from the body.
+// Clients can use POST to keep patient details out of web addresses, which are often logged.
+func readForm(r *request) (url.Values, error) {
+	invalid := &problem{http.StatusBadRequest, "invalid", "the search parameters could not be read", nil}
+	form, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, invalid
+	}
+	if r.Method != "POST" {
+		return form, nil
+	}
+	b, err := readBody(r)
+	if err != nil {
+		return nil, err
+	}
+	more, err := url.ParseQuery(string(b))
+	if err != nil {
+		return nil, invalid
+	}
+	for name, values := range more {
+		form[name] = append(form[name], values...)
+	}
+	return form, nil
+}
+
+func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
+	q, err := search.Parse(r.action.typ, r.form, r.base, r.principal.Tenant.Zone, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	// Included records need the same permission as searching for them directly.
+	if q.Include && !r.principal.Can(auth.Search, "Patient") || q.RevInclude && !r.principal.Can(auth.Search, "Observation") {
+		return nil, errForbidden
+	}
+	result, err := tx.Search(r.Context(), q)
+	if err != nil {
+		return nil, err
+	}
+
+	address := r.base + "/" + q.Type + "?"
+	links := []any{fhir.Object{"relation": "self", "url": address + q.Link(nil)}}
+	if result.Next != nil {
+		links = append(links, fhir.Object{"relation": "next", "url": address + q.Link(result.Next)})
+	}
+	bundle := fhir.Object{"resourceType": "Bundle", "type": "searchset", "link": links}
+	if result.Total != nil {
+		bundle["total"] = *result.Total
+	}
+	var about []string
+	entries := []any{}
+	add := func(list []store.Found, mode string) {
+		for _, f := range list {
+			entries = append(entries, fhir.Object{
+				"fullUrl":  r.base + "/" + f.Type + "/" + f.ID,
+				"resource": json.RawMessage(f.Content),
+				"search":   fhir.Object{"mode": mode},
+			})
+			if f.Type == "Patient" {
+				about = append(about, f.ID)
+			}
+			about = append(about, s.about(r, f.Content)...)
+		}
+	}
+	add(result.Matches, "match")
+	add(result.Included, "include")
+	if len(entries) > 0 {
+		bundle["entry"] = entries
+	}
+	body, err := fhir.Marshal(bundle)
+	return &response{status: http.StatusOK, body: body, about: about}, err
+}

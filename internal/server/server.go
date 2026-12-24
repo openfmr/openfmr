@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/store"
 )
 
@@ -61,7 +63,8 @@ type request struct {
 	base      string // FHIR address of the tenant
 	principal auth.Principal
 	action    action
-	resource  fhir.Object // the checked body of a create or update
+	document  store.Document // the checked body of a create or update
+	form      url.Values     // the parameters of a search
 }
 
 // action is what the caller wants to do. It decides the permission and is written to the audit record.
@@ -78,6 +81,7 @@ type response struct {
 	status  int
 	body    []byte
 	record  *store.Record // sets the version headers and the audit details
+	about   []string      // ids of the patients it shows or changes, for the audit record
 	headers map[string]string
 }
 
@@ -130,9 +134,9 @@ func (s *Server) handle(r *request) *response {
 	if err == nil {
 		err = checkFormat(r)
 	}
-	if err == nil && (r.Method == "POST" || r.Method == "PUT") {
+	if err == nil {
 		// Before the transaction, so that a slow client can't hold a database connection.
-		r.resource, err = readBody(r)
+		err = readRequest(r)
 	}
 	var res *response
 	if err == nil {
@@ -141,7 +145,7 @@ func (s *Server) handle(r *request) *response {
 				return err
 			}
 			// Same transaction: if the audit record can't be saved, the change isn't either.
-			return tx.Audit(r.Context(), auditEntry(r, "success", res.record))
+			return tx.Audit(r.Context(), auditEntry(r, "success", res))
 		})
 	}
 	if err == nil {
@@ -167,7 +171,7 @@ func (s *Server) handle(r *request) *response {
 	return problemResponse(p)
 }
 
-func auditEntry(r *request, outcome string, record *store.Record) store.AuditEntry {
+func auditEntry(r *request, outcome string, res *response) store.AuditEntry {
 	e := store.AuditEntry{
 		RequestID: r.id,
 		Issuer:    r.principal.Issuer,
@@ -178,15 +182,19 @@ func auditEntry(r *request, outcome string, record *store.Record) store.AuditEnt
 
 		ResourceType: r.action.typ,
 		ResourceID:   r.action.id,
+		Query:        r.form.Encode(),
 	}
 	if addr, err := netip.ParseAddrPort(r.RemoteAddr); err == nil {
 		e.SourceIP = addr.Addr().Unmap()
 	}
-	if record != nil {
-		e.ResourceID, e.Version = record.ID, record.Version
+	if res != nil {
+		e.Patients = res.about
+		if res.record != nil {
+			e.ResourceID, e.Version = res.record.ID, res.record.Version
+		}
 	}
 	if e.ResourceType == "Patient" && e.ResourceID != "" {
-		e.Patients = []string{e.ResourceID}
+		e.Patients = append(e.Patients, e.ResourceID)
 	}
 	return e
 }
@@ -238,14 +246,29 @@ func (s *Server) explain(r *request, err error) *problem {
 		return &problem{http.StatusGone, "deleted", "this record was deleted", nil}
 	case errors.Is(err, store.ErrVersionConflict):
 		return &problem{http.StatusPreconditionFailed, "conflict", "someone else changed this record; read it again first", nil}
+	case errors.Is(err, store.ErrTooManyIncluded):
+		return &problem{http.StatusBadRequest, "too-costly", "too many records to include; use a smaller _count, or search for them directly", nil}
 	case errors.Is(err, store.ErrMissingReference):
 		return &problem{http.StatusUnprocessableEntity, "not-found", "it refers to a Patient that does not exist here", nil}
+	}
+	var query *search.Error
+	if errors.As(err, &query) {
+		code := "invalid"
+		if query.Unsupported {
+			code = "not-supported"
+		}
+		return &problem{http.StatusBadRequest, code, query.Error(), nil}
 	}
 	s.log.Error("request failed", "request", r.id, "action", r.action.name, "error", err)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) {
 		switch pgErr.Code {
-		case "40001", "40P01", "55P03", "57014", "57P01": // conflicts, timeouts and shutdown
+		case "57014":
+			if r.action.name == "search" {
+				return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
+			}
+			return errBusy
+		case "40001", "40P01", "55P03", "57P01": // conflicts, timeouts and shutdown
 			return errBusy
 		}
 	}

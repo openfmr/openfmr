@@ -476,11 +476,12 @@ HAPI was much faster with transaction bundles, at about 100 to 190 creates per s
 - **Dates** are stored as ranges: `2026-03` means the whole month. Values without a time zone use the tenant's. Open-ended periods use `infinity`.
 - **Numbers** in a search keep their implied precision: `5.4` covers 5.35 to 5.45. A stored result such as `<5` is a range with no lower limit.
 - **Strings** are lower-cased with accents removed for matching. **Remove accents only from Latin, Greek and Cyrillic letters:** in Devanagari and similar scripts, those marks are vowels, and removing them changes the word.
-- **Long values:** `norm` is cut to 256 characters, and longer searches are checked against `exact`. Very long tokens and URIs would exceed the index row limit, so the server rejects them with a clear error.
+- **Long values:** `norm` is cut to 256 characters, and a longer search text is refused with a clear error. Very long tokens and URIs would exceed the index row limit, so the server rejects them with a clear error.
 - **Undated resources** sort last, and cursors must be able to continue into them.
-- **Paging** uses a signed cursor tied to the tenant, user and query, not `OFFSET`. Totals are only calculated when asked for.
+- **Paging** continues after the last resource of the previous page, not with `OFFSET`. The cursor holds only that resource's FHIR id and sort time. It is not signed and not trusted: each page runs the whole search and all access checks again, so a changed cursor can only skip or repeat records the caller may already see. Totals are only calculated when asked for.
+- **Unknown parameters are refused**, never ignored. FHIR allows ignoring them, but then a spelling mistake would return every patient.
 
-A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. Searching on it before then returns an error, not incomplete results.
+A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. The server refuses to start before then, so a search never returns incomplete results. `openfmr migrate` does this work, and the server must be stopped while it runs.
 
 ### Change feed
 

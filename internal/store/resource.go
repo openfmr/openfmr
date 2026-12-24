@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
 )
 
 var (
@@ -35,11 +36,18 @@ type Record struct {
 // Deleted reports whether this version is a deletion.
 func (r Record) Deleted() bool { return r.Content == nil }
 
+// Document is a resource that has been checked and is ready to save.
+type Document struct {
+	Object   fhir.Object
+	Patients []string // ids of the local patients it refers to; they must exist
+	Values   *search.Values
+}
+
 // Create saves a new resource under an id chosen by the server.
-// It adds the id and version to o.
-func (t *Tx) Create(ctx context.Context, resourceType string, o fhir.Object, patients []string) (Record, error) {
+// It adds the id and version to d.Object.
+func (t *Tx) Create(ctx context.Context, resourceType string, d Document) (Record, error) {
 	r := Record{Type: resourceType, ID: newID(), Version: 1, LastUpdated: now(), Method: "POST"}
-	created, err := t.insert(ctx, &r, o, patients)
+	created, err := t.insert(ctx, &r, d)
 	if err == nil && !created {
 		err = errors.New("store: new id is already in use")
 	}
@@ -48,7 +56,7 @@ func (t *Tx) Create(ctx context.Context, resourceType string, o fhir.Object, pat
 
 // Update saves a new version of a resource, or creates it if the id is unused.
 // With ifMatch, it only succeeds when that is still the current version.
-func (t *Tx) Update(ctx context.Context, resourceType, id string, o fhir.Object, patients []string, ifMatch *int64) (r Record, created bool, err error) {
+func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, ifMatch *int64) (r Record, created bool, err error) {
 	r = Record{Type: resourceType, ID: id, Method: "PUT"}
 	for range 3 {
 		h, err := t.lock(ctx, resourceType, id)
@@ -57,7 +65,7 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, o fhir.Object,
 				return r, false, ErrVersionConflict
 			}
 			r.Version, r.LastUpdated = 1, now()
-			created, err := t.insert(ctx, &r, o, patients)
+			created, err := t.insert(ctx, &r, d)
 			if err != nil || created {
 				return r, created, err
 			}
@@ -69,22 +77,25 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, o fhir.Object,
 			return r, false, ErrVersionConflict
 		}
 		r.Version, r.LastUpdated = h.next()
-		if err := prepare(&r, o); err != nil {
+		if err := prepare(&r, d.Object); err != nil {
 			return r, false, err
 		}
-		if err := t.checkPatients(ctx, patients, id); err != nil {
-			return r, false, err
-		}
-		_, err = t.tx.Exec(ctx, `
-			UPDATE resource SET version_id = $3, last_updated = $4, deleted = false, content = $5
-			WHERE tenant_id = $1 AND rid = $2`, t.tenant, h.rid, r.Version, r.LastUpdated, r.Content)
+		x, err := t.prepareIndex(ctx, r, d)
 		if err != nil {
 			return r, false, err
 		}
-		if h.deleted {
-			if err := t.addCompartment(ctx, h.rid); err != nil {
-				return r, false, err
-			}
+		_, err = t.tx.Exec(ctx, `
+			UPDATE resource SET version_id = $11, last_updated = $12, deleted = false, content = $13, `+setColumns+`
+			WHERE tenant_id = $1 AND rid = $2`,
+			append(append([]any{t.tenant, h.rid}, x.args()...), r.Version, r.LastUpdated, r.Content)...)
+		if err != nil {
+			return r, false, err
+		}
+		if err := t.clearIndex(ctx, h.rid); err != nil {
+			return r, false, err
+		}
+		if err := t.saveIndex(ctx, h.rid, resourceType, x); err != nil {
+			return r, false, err
 		}
 		return r, h.deleted, t.addVersion(ctx, h.rid, r)
 	}
@@ -108,12 +119,13 @@ func (t *Tx) Delete(ctx context.Context, resourceType, id string, ifMatch *int64
 	}
 	r.Version, r.LastUpdated = h.next()
 	_, err = t.tx.Exec(ctx, `
-		UPDATE resource SET version_id = $3, last_updated = $4, deleted = true, content = NULL
-		WHERE tenant_id = $1 AND rid = $2`, t.tenant, h.rid, r.Version, r.LastUpdated)
+		UPDATE resource SET version_id = $11, last_updated = $12, deleted = true, content = NULL, `+setColumns+`
+		WHERE tenant_id = $1 AND rid = $2`,
+		append(append([]any{t.tenant, h.rid}, columns{}.args()...), r.Version, r.LastUpdated)...)
 	if err != nil {
 		return r, err
 	}
-	if _, err := t.tx.Exec(ctx, `DELETE FROM resource_compartment WHERE tenant_id = $1 AND rid = $2`, t.tenant, h.rid); err != nil {
+	if err := t.clearIndex(ctx, h.rid); err != nil {
 		return r, err
 	}
 	return r, t.addVersion(ctx, h.rid, r)
@@ -230,35 +242,29 @@ func (t *Tx) lock(ctx context.Context, resourceType, id string) (h head, err err
 	return h, err
 }
 
-func (t *Tx) insert(ctx context.Context, r *Record, o fhir.Object, patients []string) (created bool, err error) {
-	if err := prepare(r, o); err != nil {
+func (t *Tx) insert(ctx context.Context, r *Record, d Document) (created bool, err error) {
+	if err := prepare(r, d.Object); err != nil {
+		return false, err
+	}
+	x, err := t.prepareIndex(ctx, *r, d)
+	if err != nil {
 		return false, err
 	}
 	var rid int64
 	err = t.tx.QueryRow(ctx, `
-		INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content)
-		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING RETURNING rid`,
-		t.tenant, r.Type, r.ID, r.Version, r.LastUpdated, r.Content).Scan(&rid)
+		INSERT INTO resource (tenant_id, res_type, s_patient, s_system, s_code, s_start, s_end, s_wide, s_low, s_high,
+			id, version_id, last_updated, content)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT DO NOTHING RETURNING rid`,
+		append(append([]any{t.tenant, r.Type}, x.args()...), r.ID, r.Version, r.LastUpdated, r.Content)...).Scan(&rid)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {
 		return false, err
 	}
-	if err := t.checkPatients(ctx, patients, r.ID); err != nil {
-		return false, err
-	}
-	if err := t.addCompartment(ctx, rid); err != nil {
+	if err := t.saveIndex(ctx, rid, r.Type, x); err != nil {
 		return false, err
 	}
 	return true, t.addVersion(ctx, rid, *r)
-}
-
-// addCompartment records that a patient's own record belongs to that patient.
-// Other resource types will add the patients they are about.
-func (t *Tx) addCompartment(ctx context.Context, rid int64) error {
-	_, err := t.tx.Exec(ctx, `
-		INSERT INTO resource_compartment (tenant_id, patient_rid, rid) VALUES ($1, $2, $2)`, t.tenant, rid)
-	return err
 }
 
 func (t *Tx) addVersion(ctx context.Context, rid int64, r Record) error {
@@ -281,22 +287,44 @@ func (t *Tx) addVersion(ctx context.Context, rid int64, r Record) error {
 	return err
 }
 
-// checkPatients makes sure every patient in ids exists, and keeps them from being
-// deleted until this transaction ends. A patient may refer to itself.
-func (t *Tx) checkPatients(ctx context.Context, ids []string, self string) error {
-	ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == self })
+// prepareIndex finds everything needed to save the search values of r.
+func (t *Tx) prepareIndex(ctx context.Context, r Record, d Document) (*indexer, error) {
+	ids := d.Patients
+	if r.Type == "Patient" { // a patient may refer to itself, even before it is saved
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == r.ID })
+	}
+	patients, err := t.lockPatients(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	return t.newIndexer(ctx, d.Values, patients)
+}
+
+// lockPatients makes sure every patient in ids exists, and keeps them from being
+// deleted until this transaction ends. It returns their row numbers.
+func (t *Tx) lockPatients(ctx context.Context, ids []string) (map[string]int64, error) {
+	found := map[string]int64{}
+	ids = slices.Clone(ids)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	if len(ids) == 0 {
-		return nil
+		return found, nil
 	}
-	tag, err := t.tx.Exec(ctx, `
-		SELECT FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2) AND NOT deleted
+	rows, err := t.tx.Query(ctx, `
+		SELECT id, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2) AND NOT deleted
 		ORDER BY rid FOR KEY SHARE`, t.tenant, ids)
-	if err == nil && int(tag.RowsAffected()) != len(ids) {
-		err = ErrMissingReference
+	if err != nil {
+		return nil, err
 	}
-	return err
+	var id string
+	var rid int64
+	if _, err := pgx.ForEachRow(rows, []any{&id, &rid}, func() error { found[id] = rid; return nil }); err != nil {
+		return nil, err
+	}
+	if len(found) != len(ids) {
+		return nil, ErrMissingReference
+	}
+	return found, nil
 }
 
 // prepare adds the id and version to the resource and fills r.Content.

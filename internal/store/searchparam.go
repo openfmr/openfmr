@@ -1,0 +1,223 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
+)
+
+// searchParams holds the numbers that stand for search parameters in the index tables.
+type searchParams struct{ ids map[string]int }
+
+func (s *searchParams) id(resourceType, code string) int { return s.ids[resourceType+"."+code] }
+
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// loadSearchParams refuses to continue unless every parameter is ready to use.
+// Searching a half-built index would silently leave out records.
+func loadSearchParams(ctx context.Context, q querier) (*searchParams, error) {
+	saved, err := savedParams(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	s := &searchParams{ids: map[string]int{}}
+	for _, typ := range fhir.Types {
+		for _, p := range search.Params(typ) {
+			old := saved[typ+"."+p.Code]
+			if old.id == 0 || old.definition != definition(p) || old.status != "active" {
+				return nil, fmt.Errorf("search parameter %s.%s is not ready; run \"openfmr migrate\"", typ, p.Code)
+			}
+			s.ids[typ+"."+p.Code] = old.id
+		}
+	}
+	return s, nil
+}
+
+type savedParam struct {
+	id                 int
+	definition, status string
+}
+
+func definition(p *search.Param) string {
+	return strings.Join([]string{string(p.Kind), p.Expression(), string(p.Promoted), strings.Join(p.Expands, ",")}, "\n")
+}
+
+func savedParams(ctx context.Context, q querier) (map[string]savedParam, error) {
+	rows, err := q.Query(ctx, `SELECT res_type || '.' || code, param_id, status,
+		concat_ws(E'\n', kind, expression, coalesce(promoted_as, ''), coalesce(array_to_string(expands_to, ','), '')) FROM search_param`)
+	if err != nil {
+		return nil, err
+	}
+	saved := map[string]savedParam{}
+	var name string
+	var p savedParam
+	_, err = pgx.ForEachRow(rows, []any{&name, &p.id, &p.status, &p.definition}, func() error { saved[name] = p; return nil })
+	return saved, err
+}
+
+// PrepareSearch saves the search parameters this program knows and indexes existing resources
+// again where a parameter is new or has changed. The connection must be the owner role, and
+// no server may be running, because an older one would save resources without the new values.
+//
+// publicURL is the address clients use. It is needed only when there are resources to index.
+func PrepareSearch(ctx context.Context, conn *pgx.Conn, publicURL string, report func(string)) error {
+	saved, err := savedParams(ctx, conn)
+	if err != nil {
+		return err
+	}
+	for _, typ := range fhir.Types {
+		rebuild := false
+		var codes []string
+		for _, p := range search.Params(typ) {
+			codes = append(codes, p.Code)
+			old := saved[typ+"."+p.Code]
+			if old.id != 0 && old.definition == definition(p) && old.status == "active" {
+				continue
+			}
+			rebuild = true
+			_, err := conn.Exec(ctx, `
+				INSERT INTO search_param (res_type, code, kind, expression, promoted_as, expands_to, status)
+				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, 'building')
+				ON CONFLICT (res_type, code) DO UPDATE SET kind = excluded.kind, expression = excluded.expression,
+					promoted_as = excluded.promoted_as, expands_to = excluded.expands_to, status = 'building'`,
+				typ, p.Code, string(p.Kind), p.Expression(), string(p.Promoted), p.Expands)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := conn.Exec(ctx, `UPDATE search_param SET status = 'retired' WHERE res_type = $1 AND code <> ALL($2)`, typ, codes); err != nil {
+			return err
+		}
+		if !rebuild {
+			continue
+		}
+		n, err := reindex(ctx, conn, typ, publicURL)
+		if err != nil {
+			return fmt.Errorf("index %s: %w", typ, err)
+		}
+		if _, err := conn.Exec(ctx, `UPDATE search_param SET status = 'active' WHERE res_type = $1 AND status = 'building'`, typ); err != nil {
+			return err
+		}
+		report(fmt.Sprintf("indexed %d %s records for search", n, typ))
+	}
+	return nil
+}
+
+// reindex works in small transactions, so it can be stopped and run again.
+func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string) (total int, err error) {
+	saved, err := savedParams(ctx, conn)
+	if err != nil {
+		return 0, err
+	}
+	params := &searchParams{ids: map[string]int{}}
+	for name, p := range saved {
+		params.ids[name] = p.id
+	}
+	rows, err := conn.Query(ctx, `SELECT tenant_id, slug, timezone FROM tenant ORDER BY tenant_id`)
+	if err != nil {
+		return 0, err
+	}
+	type tenant struct {
+		ID         int
+		Slug, Zone string
+	}
+	tenants, err := pgx.CollectRows(rows, pgx.RowToStructByPos[tenant])
+	if err != nil {
+		return 0, err
+	}
+	for _, tn := range tenants {
+		zone, err := time.LoadLocation(tn.Zone)
+		if err != nil {
+			return total, fmt.Errorf("tenant %s: %w", tn.Slug, err)
+		}
+		base := strings.TrimSuffix(publicURL, "/") + "/" + tn.Slug + "/fhir"
+		for last, more := int64(0), true; more; {
+			err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+				if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1::int::text, true)`, tn.ID); err != nil {
+					return err
+				}
+				t := &Tx{tx: tx, tenant: tn.ID, params: params}
+				n, err := t.reindexSome(ctx, resourceType, base, zone, &last)
+				total, more = total+n, n > 0
+				return err
+			})
+			if err != nil {
+				return total, fmt.Errorf("tenant %s: %w", tn.Slug, err)
+			}
+		}
+	}
+	return total, nil
+}
+
+func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *time.Location, last *int64) (int, error) {
+	rows, err := t.tx.Query(ctx, `SELECT rid, id, content::text FROM resource
+		WHERE tenant_id = $1 AND res_type = $2 AND rid > $3 AND NOT deleted ORDER BY rid LIMIT 200 FOR UPDATE`,
+		t.tenant, resourceType, *last)
+	if err != nil {
+		return 0, err
+	}
+	type row struct {
+		RID     int64
+		ID      string
+		Content []byte
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		return 0, err
+	}
+	if len(list) > 0 && strings.HasPrefix(base, "/") {
+		// Without it, full addresses of patients on this server would look like someone else's,
+		// and searches would silently miss those records.
+		return 0, errors.New("existing records must be indexed again, which needs the server's address: set OPENFMR_PUBLIC_URL")
+	}
+	for _, r := range list {
+		*last = r.RID
+		o, err := fhir.Parse(r.Content)
+		if err != nil {
+			return 0, fmt.Errorf("%s/%s: %w", resourceType, r.ID, err)
+		}
+		values, issues := search.Extract(resourceType, o, base, zone)
+		if len(issues) > 0 {
+			return 0, fmt.Errorf("%s/%s: %s", resourceType, r.ID, issues[0].Message)
+		}
+		patients, err := t.patientRows(ctx, slices.Concat(values.Compartment, []string{values.Patient}))
+		if err != nil {
+			return 0, err
+		}
+		x, err := t.newIndexer(ctx, values, patients)
+		if err != nil {
+			return 0, err
+		}
+		if _, err := t.tx.Exec(ctx, `UPDATE resource SET `+setColumns+` WHERE tenant_id = $1 AND rid = $2`,
+			append([]any{t.tenant, r.RID}, x.args()...)...); err != nil {
+			return 0, err
+		}
+		if err := errors.Join(t.clearIndex(ctx, r.RID), t.saveIndex(ctx, r.RID, resourceType, x)); err != nil {
+			return 0, fmt.Errorf("%s/%s: %w", resourceType, r.ID, err)
+		}
+	}
+	return len(list), nil
+}
+
+// patientRows finds the row numbers of patients, including deleted ones.
+func (t *Tx) patientRows(ctx context.Context, ids []string) (map[string]int64, error) {
+	found := map[string]int64{}
+	rows, err := t.tx.Query(ctx, `SELECT id, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2)`, t.tenant, ids)
+	if err != nil {
+		return nil, err
+	}
+	var id string
+	var rid int64
+	_, err = pgx.ForEachRow(rows, []any{&id, &rid}, func() error { found[id] = rid; return nil })
+	return found, err
+}

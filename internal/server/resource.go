@@ -10,11 +10,12 @@ import (
 	"strings"
 
 	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/store"
 )
 
 func (s *Server) create(r *request, tx *store.Tx) (*response, error) {
-	record, err := tx.Create(r.Context(), r.action.typ, r.resource, fhir.LocalPatients(r.resource, r.base))
+	record, err := tx.Create(r.Context(), r.action.typ, r.document)
 	if err != nil {
 		return nil, err
 	}
@@ -26,10 +27,10 @@ func (s *Server) update(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.resource["id"] != r.action.id {
+	if r.document.Object["id"] != r.action.id {
 		return nil, &problem{http.StatusBadRequest, "invalid", "the id in the body must match the id in the address", nil}
 	}
-	record, created, err := tx.Update(r.Context(), r.action.typ, r.action.id, r.resource, fhir.LocalPatients(r.resource, r.base), want)
+	record, created, err := tx.Update(r.Context(), r.action.typ, r.action.id, r.document, want)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +39,7 @@ func (s *Server) update(r *request, tx *store.Tx) (*response, error) {
 
 // saved answers a successful create or update.
 func saved(r *request, record store.Record, created bool) *response {
-	res := &response{status: http.StatusOK, body: record.Content, record: &record}
+	res := &response{status: http.StatusOK, body: record.Content, record: &record, about: r.document.Patients}
 	if created {
 		res.status = http.StatusCreated
 		res.headers = map[string]string{
@@ -56,11 +57,15 @@ func (s *Server) delete(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
+	before, err := tx.Read(r.Context(), r.action.typ, r.action.id)
+	if err != nil && !errors.Is(err, store.ErrDeleted) {
+		return nil, err
+	}
 	record, err := tx.Delete(r.Context(), r.action.typ, r.action.id, want)
 	if err != nil {
 		return nil, err
 	}
-	return &response{status: http.StatusNoContent, record: &record}, nil
+	return &response{status: http.StatusNoContent, record: &record, about: s.about(r, before.Content)}, nil
 }
 
 func (s *Server) read(r *request, tx *store.Tx) (*response, error) {
@@ -71,7 +76,7 @@ func (s *Server) read(r *request, tx *store.Tx) (*response, error) {
 	if n, ok := parseETag(r.Header.Get("If-None-Match")); ok && n == record.Version {
 		return &response{status: http.StatusNotModified, record: &record}, nil
 	}
-	return &response{status: http.StatusOK, body: record.Content, record: &record}, nil
+	return &response{status: http.StatusOK, body: record.Content, record: &record, about: s.about(r, record.Content)}, nil
 }
 
 func (s *Server) readVersion(r *request, tx *store.Tx) (*response, error) {
@@ -83,7 +88,7 @@ func (s *Server) readVersion(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &response{status: http.StatusOK, body: record.Content, record: &record}, nil
+	return &response{status: http.StatusOK, body: record.Content, record: &record, about: s.about(r, record.Content)}, nil
 }
 
 const (
@@ -114,7 +119,9 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 
 	self := fmt.Sprintf("%s/%s/%s", r.base, r.action.typ, r.action.id)
 	entries := []any{}
+	var about []string
 	for _, v := range records {
+		about = append(about, s.about(r, v.Content)...)
 		request := fhir.Object{"method": v.Method, "url": v.Type + "/" + v.ID}
 		if v.Method == "POST" {
 			request["url"] = v.Type
@@ -155,7 +162,16 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 		bundle["entry"] = entries
 	}
 	body, err := fhir.Marshal(bundle)
-	return &response{status: http.StatusOK, body: body}, err
+	return &response{status: http.StatusOK, body: body, about: about}, err
+}
+
+// about returns the ids of the local patients that a resource refers to.
+func (s *Server) about(r *request, content []byte) []string {
+	o, err := fhir.Parse(content)
+	if err != nil {
+		return nil // a deletion has no content
+	}
+	return fhir.LocalPatients(o, r.base)
 }
 
 func number(s string, missing int64) (int64, error) {
@@ -169,8 +185,35 @@ func number(s string, missing int64) (int64, error) {
 	return n, nil
 }
 
-// readBody reads and checks the resource in a request.
-func readBody(r *request) (fhir.Object, error) {
+// readRequest reads and checks everything the caller sent, before a transaction starts.
+func readRequest(r *request) (err error) {
+	if r.action.name == "search" {
+		r.form, err = readForm(r)
+		return err
+	}
+	if r.Method != "POST" && r.Method != "PUT" {
+		return nil
+	}
+	b, err := readBody(r)
+	if err != nil {
+		return err
+	}
+	o, err := fhir.Parse(b)
+	if err != nil {
+		return &problem{http.StatusBadRequest, "structure", err.Error(), nil}
+	}
+	issues := fhir.Validate(r.action.typ, o)
+	if len(issues) == 0 {
+		r.document = store.Document{Object: o, Patients: fhir.LocalPatients(o, r.base)}
+		r.document.Values, issues = search.Extract(r.action.typ, o, r.base, r.principal.Tenant.Zone)
+	}
+	if len(issues) > 0 {
+		return &problem{http.StatusUnprocessableEntity, "invalid", "the resource is not valid", issues}
+	}
+	return nil
+}
+
+func readBody(r *request) ([]byte, error) {
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
@@ -178,12 +221,5 @@ func readBody(r *request) (fhir.Object, error) {
 	} else if err != nil {
 		return nil, &problem{http.StatusBadRequest, "incomplete", "the body could not be read", nil}
 	}
-	o, err := fhir.Parse(b)
-	if err != nil {
-		return nil, &problem{http.StatusBadRequest, "structure", err.Error(), nil}
-	}
-	if issues := fhir.Validate(r.action.typ, o); len(issues) > 0 {
-		return nil, &problem{http.StatusUnprocessableEntity, "invalid", "the resource is not valid", issues}
-	}
-	return o, nil
+	return b, nil
 }

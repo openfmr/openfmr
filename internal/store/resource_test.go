@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/testdb"
 )
 
@@ -15,7 +16,9 @@ func TestOldDictionariesKeepWorking(t *testing.T) {
 	save := func(s *Store, active bool) (r Record) {
 		t.Helper()
 		err := s.InTenant(t.Context(), a, func(tx *Tx) (err error) {
-			r, _, err = tx.Update(t.Context(), "Patient", "p", fhir.Object{"resourceType": "Patient", "active": active}, nil, nil)
+			r, _, err = tx.Update(t.Context(), "Patient", "p", Document{
+				Object: fhir.Object{"resourceType": "Patient", "active": active}, Values: &search.Values{},
+			}, nil)
 			return err
 		})
 		if err != nil {
