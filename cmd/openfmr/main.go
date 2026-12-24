@@ -20,6 +20,7 @@ type command struct {
 }
 
 var commands = []command{
+	{"dev", "Start everything on this computer, for development", runDev},
 	{"migrate", "Create or update the database", runMigrate},
 	{"serve", "Run the server", runServe},
 	{"tenant", "Create a tenant or register its login server", runTenant},

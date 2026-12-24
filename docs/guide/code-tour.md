@@ -1,0 +1,70 @@
+# A guide to the code
+
+For developers who are new to Go. Read the code alongside it, starting with one request.
+
+## Where things are
+
+| Folder | What it does |
+|---|---|
+| `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `serve`, `version` |
+| `internal/server` | Turns HTTP requests into actions, and results into answers |
+| `internal/auth` | Checks tokens and what they allow |
+| `internal/fhir` | Reads FHIR JSON and checks it |
+| `internal/store` | Reads and writes tenant data. The only package that does |
+| `internal/database` | Creates roles, tables and tenants. Never used while serving |
+| `internal/devlogin` | The login server for `openfmr dev` |
+
+Go does not let other projects import anything inside `internal`, so we can change it freely.
+
+## Follow one request
+
+A client updates a patient with `PUT /clinic/fhir/Patient/123`.
+
+1. `serveFHIR` in `internal/server/server.go` receives it and gives it a request id.
+2. `Authenticate` in `internal/auth/auth.go` reads which login server the token names, checks that this tenant trusts it, and only then checks the signature. The result says who is calling and for which tenant.
+3. `handle` works out the action with `route`, checks the scope with `Can`, and reads the body.
+4. `InTenant` in `internal/store/store.go` opens a database transaction for that one tenant.
+5. `update` calls `Tx.Update` in `internal/store/resource.go`, which locks the record, compares versions, and saves the new one.
+6. The audit record is saved **in the same transaction**. If that fails, the update is undone.
+7. Only after the transaction is saved is the answer sent.
+
+## Go ideas you will meet
+
+**Errors are values.** There are no exceptions. A function returns an error and the caller decides what to do:
+
+```go
+record, err := tx.Read(ctx, "Patient", id)
+if err != nil {
+	return nil, err
+}
+```
+
+`errors.Is(err, store.ErrNotFound)` asks which error it was. `fmt.Errorf("...: %w", err)` adds context and keeps the original.
+
+**`ctx` is the request's lifetime.** It is the first argument of anything that waits. When the client disconnects, it is cancelled and database queries stop.
+
+**`defer` runs when the function ends**, whatever happens. It is how things get closed.
+
+**Capital letters mean public.** `Tenant.Slug` can be used from other packages, `Tenant.id` cannot. That is why code outside `store` can't invent a tenant.
+
+**`any` means a value of any type.** FHIR JSON is held as `map[string]any`. Numbers are `json.Number`, which is text, because `float64` would turn `1.50` into `1.5`.
+
+## Rules to keep
+
+- Never add a way to reach tenant data without `InTenant`.
+- Never save or show anything outside the transaction that holds its audit record.
+- Never put patient data or tokens in logs or error messages.
+- Never edit a migration that has been released. Add a new file.
+- A new table with a `tenant_id` needs row-level security. A test fails if you forget, and asks you to add an example row.
+
+## Everyday commands
+
+```sh
+go run ./cmd/openfmr dev     # start everything
+scripts/test.sh              # all tests, on both PostgreSQL versions
+scripts/test.sh -run Audit   # only tests with Audit in the name
+gofmt -w .                   # format the code
+go vet ./...                 # find common mistakes
+```
+
+Running `go test ./...` on its own **skips** the database tests.

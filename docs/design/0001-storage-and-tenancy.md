@@ -579,8 +579,8 @@ The large tables other than audit are not partitioned at first. Their keys start
 
 These run against real PostgreSQL, not mocks. Performance targets will be set after a baseline with synthetic data. Any public comparison with another FHIR server must test the real product on the same hardware, with a method others can repeat, and only where its licence allows publishing results.
 
-## Open questions
+## Settled questions
 
-1. **Who is the first user?** A hosted service needs strong multi-tenancy early. A single hospital needs simple installation, backup and offline operation first. The schema suits both, but the build order changes.
-2. **Which login server?** Proposal: accept tokens from any standard OpenID Connect provider, and include a development-only login that works only on localhost. Writing our own production login server would be a large security commitment.
-3. **Minimum PostgreSQL version?** Proposal: 16.
+1. **Who is it for?** Everyone. OpenFMR is one generic server, not a product for hosted services or for single hospitals. A single organisation runs it with one tenant and a hosted service with many, using the same program, schema and commands. No feature may need more than one tenant, or assume there is only one. Simple installation, backup and tenant management all matter equally.
+2. **Which login server?** Any standard OpenID Connect provider. A development login is included that only works on the same computer.
+3. **Minimum PostgreSQL version?** 16.
