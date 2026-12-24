@@ -1,0 +1,132 @@
+package server
+
+import (
+	"mime"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/openfmr/openfmr/internal/auth"
+	"github.com/openfmr/openfmr/internal/fhir"
+)
+
+// route works out what the caller wants from the method and address.
+func route(r *request) (action, error) {
+	parts := strings.Split(r.PathValue("rest"), "/")
+	a := action{name: "unsupported"}
+	if parts[0] != "Patient" {
+		return a, &problem{http.StatusNotFound, "not-supported", "the server does not support this address yet", nil}
+	}
+	a.typ = "Patient"
+	if len(parts) > 1 {
+		if !fhir.ValidID(parts[1]) {
+			return a, &problem{http.StatusNotFound, "not-found", "that is not a valid id", nil}
+		}
+		a.id = parts[1]
+	}
+	method := r.Method
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+
+	switch {
+	case len(parts) == 1:
+		switch method {
+		case "POST":
+			a.name, a.permission, a.run = "create", auth.Create, (*Server).create
+			return a, nil
+		case "GET":
+			return a, &problem{http.StatusNotImplemented, "not-supported", "search is not built yet", nil}
+		}
+	case len(parts) == 2:
+		switch method {
+		case "GET":
+			a.name, a.permission, a.run = "read", auth.Read, (*Server).read
+			return a, nil
+		case "PUT":
+			a.name, a.permission, a.run = "update", auth.Update, (*Server).update
+			return a, nil
+		case "DELETE":
+			a.name, a.permission, a.run = "delete", auth.Delete, (*Server).delete
+			return a, nil
+		}
+	case len(parts) == 3 && parts[2] == "_history":
+		if method == "GET" {
+			a.name, a.permission, a.run = "history", auth.Read, (*Server).history
+			return a, nil
+		}
+	case len(parts) == 4 && parts[2] == "_history":
+		if method == "GET" {
+			a.name, a.permission, a.run, a.version = "vread", auth.Read, (*Server).readVersion, parts[3]
+			return a, nil
+		}
+	default:
+		return a, &problem{http.StatusNotFound, "not-supported", "the server does not support this address yet", nil}
+	}
+	return a, &problem{http.StatusMethodNotAllowed, "not-supported", "this address does not support " + r.Method, nil}
+}
+
+// checkFormat refuses requests for formats and features the server would otherwise silently ignore.
+func checkFormat(r *request) error {
+	if !wantsJSON(r) {
+		return errOnlyJSON
+	}
+	if r.Method == "POST" || r.Method == "PUT" {
+		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if typ != "application/fhir+json" && typ != "application/json" {
+			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/fhir+json", nil}
+		}
+	}
+	if r.Header.Get("If-None-Exist") != "" {
+		return &problem{http.StatusNotImplemented, "not-supported", "conditional create needs search, which is not built yet", nil}
+	}
+	return nil
+}
+
+var errOnlyJSON = &problem{http.StatusNotAcceptable, "not-supported", "the server only writes JSON", nil}
+
+// wantsJSON reports whether JSON is acceptable. "_format" in the address wins over the Accept header.
+func wantsJSON(r *request) bool {
+	accept := r.URL.Query().Get("_format")
+	if accept == "" {
+		accept = r.Header.Get("Accept")
+	}
+	if accept == "" {
+		return true
+	}
+	for _, item := range strings.Split(accept, ",") {
+		typ, _, _ := strings.Cut(item, ";")
+		switch strings.ToLower(strings.TrimSpace(typ)) {
+		// In an address, "+" means a space, so "fhir json" is what a careless client sends.
+		case "json", "text/json", "application/json", "application/fhir+json", "application/fhir json", "application/*", "*/*":
+			return true
+		}
+	}
+	return false
+}
+
+var etagPattern = regexp.MustCompile(`^(?:W/)?"([1-9][0-9]{0,17})"$`)
+
+// parseETag reads a version number from a header such as W/"3".
+func parseETag(s string) (int64, bool) {
+	m := etagPattern.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	return n, err == nil
+}
+
+// ifMatch returns the version the caller expects to change, or nil if they didn't say.
+func ifMatch(r *request) (*int64, error) {
+	header := r.Header.Get("If-Match")
+	if header == "" {
+		return nil, nil
+	}
+	n, ok := parseETag(header)
+	if !ok {
+		return nil, &problem{http.StatusBadRequest, "invalid", `If-Match must be one version, such as W/"3"`, nil}
+	}
+	return &n, nil
+}
