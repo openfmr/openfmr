@@ -5,6 +5,8 @@ package search
 import (
 	"fmt"
 	"strings"
+
+	"github.com/openfmr/openfmr/internal/fhir"
 )
 
 // Kind is a FHIR search parameter type.
@@ -142,8 +144,8 @@ var params = build(map[string][]Param{
 
 func build(source map[string][]Param) map[string][]*Param {
 	all := map[string][]*Param{}
-	for typ, list := range source {
-		for _, p := range append(list, common...) {
+	for _, typ := range fhir.Types {
+		for _, p := range append(source[typ], common...) {
 			p.Type = typ
 			all[typ] = append(all[typ], &p)
 		}

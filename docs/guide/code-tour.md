@@ -9,7 +9,7 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 | `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `serve`, `version` |
 | `internal/server` | Turns HTTP requests into actions, and results into answers |
 | `internal/auth` | Checks tokens and what they allow |
-| `internal/fhir` | Reads FHIR JSON and checks it |
+| `internal/fhir` | Reads FHIR JSON and checks it against the official definitions |
 | `internal/search` | Knows the search parameters: reads their values from a record, and understands a search request |
 | `internal/store` | Reads and writes tenant data. The only package that does |
 | `internal/database` | Creates roles, tables and tenants. Never used while serving |
@@ -39,6 +39,10 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 4. The audit record names every patient on the page.
 
 The values a search looks at are saved with each record by `index.go`. To add a search parameter, add a line to the list in `internal/search/param.go`. `openfmr migrate` then indexes the existing records. If you change how values are read from a record, raise `extractorVersion` in the same file.
+
+## Where the FHIR rules come from
+
+`internal/fhir/definitions.txt` lists every FHIR type, element, code list and rule. The program in `internal/fhir/generate` makes it from HL7's files, so never edit it by hand. `definitions.go` reads it when the program starts, `validate.go` checks records with it, and `fhirpath.go` runs the rules, which are written in FHIR's own small language, FHIRPath.
 
 ## Go ideas you will meet
 
