@@ -74,6 +74,9 @@ func start(t *testing.T) *world {
 		if err := database.AddIssuer(t.Context(), owner, slug, srv.URL+"/dev", devlogin.Audience); err != nil {
 			t.Fatal(err)
 		}
+		if err := database.SetIssuerAccess(t.Context(), owner, slug, srv.URL+"/dev", "all", ""); err != nil {
+			t.Fatal(err)
+		}
 	}
 	db, err := store.Open(t.Context(), urls.App)
 	if err != nil {

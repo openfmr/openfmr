@@ -115,6 +115,28 @@ func latest(values []search.Value) (at time.Time, ok bool) {
 	return at, true
 }
 
+// access returns a condition that leaves out the records that the caller may not see, or nothing
+// if there is no limit. It must be part of every query that finds records, linked ones too.
+func (b *builder) access(resourceType, alias string) string {
+	a := &b.tx.access
+	if !a.limited(resourceType) {
+		return ""
+	}
+	if resourceType == "Patient" { // belongs to itself only
+		return " AND " + a.reaches(alias+".rid", b.arg)
+	}
+	if !search.BelongsToPatients(resourceType) {
+		return " AND false"
+	}
+	sql := " AND " + a.owns(alias+".rid", b.arg)
+	if !a.many && !b.each {
+		// The same thing in a form that PostgreSQL can start from, when that reads fewer rows.
+		sql = " AND " + alias + ".rid IN (SELECT c.rid FROM resource_compartment c WHERE c.tenant_id = $1 AND " +
+			a.reaches("c.patient_rid", b.arg) + ")" + sql
+	}
+	return sql
+}
+
 func (b *builder) arg(v any) string {
 	b.args = append(b.args, v)
 	return fmt.Sprintf("$%d", len(b.args))
@@ -176,7 +198,7 @@ func (b *builder) selectRows(s segment) (sql string, repeats bool) {
 		for _, c := range b.rest {
 			where += " AND " + b.clause(c, alias)
 		}
-		where += b.within(s, alias)
+		where += b.within(s, alias) + b.access(b.typ, alias)
 		for _, split := range splits {
 			from := " FROM " + table + " " + alias + " WHERE " + alias + ".tenant_id = $1 AND " + alias + ".res_type = $2" +
 				where + strings.ReplaceAll(split, "@", alias) + b.order(b.sortColumn(alias), alias+".rid") + " LIMIT " + limit
@@ -273,7 +295,7 @@ func (b *builder) count() string {
 	for _, c := range clauses {
 		where += " AND " + b.clause(c, "r")
 	}
-	return "SELECT count(*) FROM resource r WHERE r.tenant_id = $1 AND r.res_type = $2 AND NOT r.deleted" + where
+	return "SELECT count(*) FROM resource r WHERE r.tenant_id = $1 AND r.res_type = $2 AND NOT r.deleted" + where + b.access(b.typ, "r")
 }
 
 // clause returns one condition. alias is "x" for resource_extra_code, which repeats the

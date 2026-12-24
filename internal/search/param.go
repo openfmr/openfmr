@@ -67,6 +67,11 @@ func (p *Param) Expression() string {
 // Params returns the parameters of a resource type, in a fixed order.
 func Params(resourceType string) []*Param { return params[resourceType] }
 
+// BelongsToPatients reports whether records of a type can be part of a patient's record.
+func BelongsToPatients(resourceType string) bool {
+	return resourceType == "Patient" || len(compartment[resourceType]) > 0
+}
+
 // Find returns one parameter, or nil.
 func Find(resourceType, code string) *Param { return byCode[resourceType+"."+code] }
 

@@ -140,7 +140,7 @@ func (s *Server) handle(r *request) *response {
 	}
 	var res *response
 	if err == nil {
-		err = s.store.InTenant(r.Context(), r.principal.Tenant, func(tx *store.Tx) error {
+		err = s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) error {
 			if res, err = action.run(s, r, tx); err != nil {
 				return err
 			}
@@ -154,17 +154,14 @@ func (s *Server) handle(r *request) *response {
 
 	p := s.explain(r, err)
 	outcome := "error"
-	if p == errForbidden {
+	if p.status == http.StatusForbidden || errors.Is(err, store.ErrHidden) {
 		outcome = "denied"
 	}
 	// The request's own transaction was undone, so its audit record needs another one.
 	// It must be saved even if the caller has gone.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
 	defer cancel()
-	err = s.store.InTenant(ctx, r.principal.Tenant, func(tx *store.Tx) error {
-		return tx.Audit(ctx, auditEntry(r, outcome, nil))
-	})
-	if err != nil {
+	if err := s.store.Audit(ctx, r.principal.Tenant, auditEntry(r, outcome, nil)); err != nil {
 		s.log.Error("could not save an audit record", "request", r.id, "outcome", outcome, "error", err)
 		return problemResponse(errBusy)
 	}
@@ -240,7 +237,11 @@ func (s *Server) explain(r *request, err error) *problem {
 		return p
 	}
 	switch {
-	case errors.Is(err, store.ErrNotFound):
+	case errors.Is(err, store.ErrNoAccess):
+		return errForbidden
+	case errors.Is(err, store.ErrNotAllowed):
+		return &problem{http.StatusForbidden, "forbidden", "your access is limited to certain patients, so you can only save records that belong to them", nil}
+	case errors.Is(err, store.ErrNotFound): // ErrHidden too, so that nobody can tell the difference
 		return &problem{http.StatusNotFound, "not-found", "there is no such record", nil}
 	case errors.Is(err, store.ErrDeleted):
 		return &problem{http.StatusGone, "deleted", "this record was deleted", nil}

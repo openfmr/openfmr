@@ -76,7 +76,7 @@ func (s *Server) metadata(r *request) *response {
 		"rest": []any{fhir.Object{
 			"mode": "server",
 			"security": fhir.Object{
-				"description": "OAuth 2.0 bearer tokens from an OpenID Connect provider, with SMART on FHIR system/ or user/ scopes.",
+				"description": "OAuth 2.0 bearer tokens from an OpenID Connect provider, with SMART on FHIR system/, user/ or patient/ scopes.",
 			},
 			"resource": resources,
 		}},

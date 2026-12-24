@@ -58,8 +58,8 @@ func (s *Server) delete(r *request, tx *store.Tx) (*response, error) {
 		return nil, err
 	}
 	before, err := tx.Read(r.Context(), r.action.typ, r.action.id)
-	if err != nil && !errors.Is(err, store.ErrDeleted) {
-		return nil, err
+	if err != nil && !errors.Is(err, store.ErrDeleted) && !errors.Is(err, store.ErrNotFound) {
+		return nil, err // for the other two, Delete decides on the answer
 	}
 	record, err := tx.Delete(r.Context(), r.action.typ, r.action.id, want)
 	if err != nil {
@@ -112,9 +112,13 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	records, total, err := tx.History(r.Context(), r.action.typ, r.action.id, before, int(count))
+	records, total, err := tx.History(r.Context(), r.action.typ, r.action.id, before, int(count)+1)
 	if err != nil {
 		return nil, err
+	}
+	more := len(records) > int(count) // the extra one only shows whether there is a next page
+	if more {
+		records = records[:count]
 	}
 
 	self := fmt.Sprintf("%s/%s/%s", r.base, r.action.typ, r.action.id)
@@ -154,8 +158,8 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 		return fhir.Object{"relation": relation, "url": url}
 	}
 	links := []any{link("self", before)}
-	if n := len(records); n > 0 && records[n-1].Version > 1 {
-		links = append(links, link("next", records[n-1].Version))
+	if more {
+		links = append(links, link("next", records[count-1].Version))
 	}
 	bundle := fhir.Object{"resourceType": "Bundle", "type": "history", "total": total, "link": links}
 	if len(entries) > 0 {

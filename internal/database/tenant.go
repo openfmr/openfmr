@@ -31,7 +31,8 @@ func CreateTenant(ctx context.Context, conn *pgx.Conn, slug, name string) error 
 }
 
 // AddIssuer lets tokens from one login server reach one tenant.
-// Adding an issuer again changes its audience.
+// Adding an issuer again changes its audience. Users of a new issuer reach no patients
+// until the tenant lists some for them, or [SetIssuerAccess] says otherwise.
 func AddIssuer(ctx context.Context, conn *pgx.Conn, slug, issuer, audience string) error {
 	if err := checkIssuer(issuer); err != nil {
 		return err
@@ -45,6 +46,22 @@ func AddIssuer(ctx context.Context, conn *pgx.Conn, slug, issuer, audience strin
 		ON CONFLICT (tenant_id, issuer) DO UPDATE SET audience = excluded.audience`, slug, issuer, audience)
 	if err == nil && tag.RowsAffected() == 0 {
 		return fmt.Errorf("there is no tenant called %q", slug)
+	}
+	return err
+}
+
+// SetIssuerAccess changes what tokens from one login server may reach. users is "listed" or "all",
+// and patientClaim names the claim with the patient id for patient/ scopes. Empty text changes nothing.
+func SetIssuerAccess(ctx context.Context, conn *pgx.Conn, slug, issuer, users, patientClaim string) error {
+	if users != "" && users != "listed" && users != "all" {
+		return errors.New("users must be listed or all")
+	}
+	tag, err := conn.Exec(ctx, `
+		UPDATE tenant_issuer SET all_patients = CASE WHEN $3 = '' THEN all_patients ELSE $3 = 'all' END,
+			patient_claim = coalesce(nullif($4, ''), patient_claim)
+		WHERE issuer = $2 AND tenant_id = (SELECT tenant_id FROM tenant WHERE slug = $1)`, slug, issuer, users, patientClaim)
+	if err == nil && tag.RowsAffected() == 0 {
+		return fmt.Errorf("tenant %q has no issuer %q", slug, issuer)
 	}
 	return err
 }

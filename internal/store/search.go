@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -87,12 +88,13 @@ func (t *Tx) count(ctx context.Context, b *builder) (n int, err error) {
 func (t *Tx) includeSQL(i search.Include, resourceType string, rids []int64) (sql string, args []any) {
 	args = []any{t.tenant, rids, i.Types(), maxIncluded + 1, t.params.id(i.Param.Type, i.Param.Code)}
 	inColumn := i.Param.Promoted == search.PatientColumn // links to patients are in the resource row
-	const columns = `SELECT rid, res_type, id, convert_to(content::text, 'UTF8') FROM resource WHERE tenant_id = $1 AND NOT deleted AND `
+	const columns = `SELECT rid, res_type, id, convert_to(content::text, 'UTF8') FROM resource t WHERE tenant_id = $1 AND NOT deleted AND `
 	const order = ` ORDER BY res_type, s_end DESC NULLS LAST, rid DESC LIMIT $4`
 	var linked string
 	switch {
 	case i.Back && inColumn && resourceType == "Patient":
-		return columns + `res_type = ANY($3) AND s_patient = ANY($2)` + order, args[:4]
+		args = args[:4]
+		return columns + `res_type = ANY($3) AND s_patient = ANY($2)` + t.includeAccess(i.Types(), &args) + order, args
 	case i.Back:
 		linked = `SELECT l.rid FROM resource r JOIN idx_reference l ON l.tenant_id = $1 AND l.param_id = $5 AND l.target_id = r.id AND l.target_type = r.res_type
 			WHERE r.tenant_id = $1 AND r.rid = ANY($2)`
@@ -103,7 +105,15 @@ func (t *Tx) includeSQL(i search.Include, resourceType string, rids []int64) (sq
 			linked += ` UNION ALL SELECT l.s_patient FROM resource l WHERE l.tenant_id = $1 AND l.rid = ANY($2)`
 		}
 	}
-	return columns + `res_type = ANY($3) AND rid IN (` + linked + `)` + order, args
+	return columns + `res_type = ANY($3) AND rid IN (` + linked + `)` + t.includeAccess(i.Types(), &args) + order, args
+}
+
+// includeAccess leaves out included records that the caller may not see.
+func (t *Tx) includeAccess(types []string, args *[]any) string {
+	if !slices.ContainsFunc(types, t.access.limited) {
+		return ""
+	}
+	return " AND (t.res_type = ANY(" + adder(args)(shared) + ") OR " + t.access.owns("t.rid", adder(args)) + ")"
 }
 
 // include adds linked resources to the answer. seen holds what is in it already.
@@ -148,9 +158,9 @@ func (t *Tx) page(ctx context.Context, b *builder, q *search.Query) ([]row, erro
 	var after *position
 	if q.After != nil {
 		after = &position{undated: q.ByDate && q.After.Key == ""}
-		err := t.tx.QueryRow(ctx, `SELECT rid FROM resource WHERE tenant_id = $1 AND res_type = $2 AND id = $3`,
-			t.tenant, q.Type, q.After.ID).Scan(&after.rid)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var err error
+		after.rid, _, err = t.find(ctx, q.Type, q.After.ID)
+		if errors.Is(err, ErrNotFound) {
 			return nil, &search.Error{Param: "_cursor", Message: "is not valid; use the links in the previous answer"}
 		} else if err != nil {
 			return nil, err
@@ -212,8 +222,13 @@ func (t *Tx) fetch(ctx context.Context, b *builder, s segment) ([]row, error) {
 			rids = append(rids, x.rid)
 		}
 	}
-	rows, err = t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, rid, id, convert_to(content::text, 'UTF8') FROM resource r
-		WHERE tenant_id = $1 AND rid = ANY($2)`, t.tenant, rids)
+	args := []any{t.tenant, rids}
+	where := ""
+	if t.access.limited(b.typ) { // again, because a record may have changed since the first query
+		where = " AND " + t.access.owns("r.rid", adder(&args))
+	}
+	rows, err = t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, r.rid, r.id, convert_to(r.content::text, 'UTF8') FROM resource r
+		WHERE r.tenant_id = $1 AND r.rid = ANY($2)`+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +239,7 @@ func (t *Tx) fetch(ctx context.Context, b *builder, s segment) ([]row, error) {
 		x = row{}
 		return nil
 	})
-	return list, err
+	return slices.DeleteFunc(list, func(x row) bool { return x.rid == 0 }), err
 }
 
 func cursorKey(k pgtype.Timestamptz) string {

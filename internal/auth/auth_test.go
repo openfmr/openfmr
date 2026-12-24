@@ -18,11 +18,11 @@ import (
 // trust maps "slug issuer" to an audience.
 type trust map[string]string
 
-func (m trust) LookupIssuer(_ context.Context, slug, issuer string) (store.Tenant, string, error) {
+func (m trust) LookupIssuer(_ context.Context, slug, issuer string) (store.Tenant, store.Issuer, error) {
 	if aud, ok := m[slug+" "+issuer]; ok {
-		return store.Tenant{Slug: slug}, aud, nil
+		return store.Tenant{Slug: slug}, store.Issuer{Audience: aud, PatientClaim: "https://example.org/patient"}, nil
 	}
-	return store.Tenant{}, "", store.ErrNotFound
+	return store.Tenant{}, store.Issuer{}, store.ErrNotFound
 }
 
 func startIssuer(t *testing.T) (*devlogin.Issuer, string, *httptest.Server) {
@@ -152,6 +152,50 @@ func TestDevLoginOnlyAnswersLocalNames(t *testing.T) {
 		res.Body.Close()
 		if res.StatusCode != want {
 			t.Errorf("%s: status %d, want %d", host, res.StatusCode, want)
+		}
+	}
+}
+
+// A claim that is not exactly one id must not be guessed at.
+func TestPatientClaim(t *testing.T) {
+	issuer, url, _ := startIssuer(t)
+	a := auth.New(trust{"clinic " + url: devlogin.Audience})
+	for _, tt := range []struct {
+		claim any
+		want  string
+	}{
+		{"p1", "p1"}, {"", ""}, {nil, ""}, {7, ""}, {[]string{"p1"}, ""}, {"Patient/p1", ""}, {"p1 p2", ""}, {" p1", ""},
+	} {
+		// Only the claim that the tenant chose counts. This one is "https://example.org/patient".
+		header := "Bearer " + token(t, issuer, map[string]any{"https://example.org/patient": tt.claim, "patient": "p9", "scope": "patient/Patient.rs"})
+		p, err := a.Authenticate(t.Context(), "clinic", header)
+		if err != nil || p.Patient != tt.want || p.Can(auth.Read, "Patient") != (tt.want != "") {
+			t.Errorf("claim %v: patient %q, can read %v (%v), want %q", tt.claim, p.Patient, p.Can(auth.Read, "Patient"), err, tt.want)
+		}
+	}
+}
+
+// The narrowest scope decides for the whole token.
+func TestCaller(t *testing.T) {
+	for _, tt := range []struct {
+		scopes           string
+		all              bool // the setting of the login server
+		wantAll, wantOne bool
+	}{
+		{"system/*.rs", false, true, false},
+		{"user/*.rs", false, false, false},
+		{"user/*.rs", true, true, false},
+		{"system/*.rs user/*.rs", false, false, false},
+		{"patient/*.rs", false, true, true},
+		{"system/*.rs patient/Patient.r", false, true, true},
+		{"patient/*.rs user/*.rs", false, false, true},
+		{"system/*.rs patient/Patient.rs?active=true", true, true, true},
+		{"system/*.rs launch/patient", false, true, false},
+	} {
+		p := auth.Principal{Issuer: "i", Subject: "s", Scopes: strings.Fields(tt.scopes), AllPatients: tt.all, Patient: "p1"}
+		want := store.Caller{Issuer: "i", Subject: "s", AllPatients: tt.wantAll, OnePatient: tt.wantOne, Patient: "p1"}
+		if got := p.Caller(); got != want {
+			t.Errorf("%s: %+v, want %+v", tt.scopes, got, want)
 		}
 	}
 }
