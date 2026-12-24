@@ -21,6 +21,7 @@ type command struct {
 
 var commands = []command{
 	{"migrate", "Create or update the database", runMigrate},
+	{"tenant", "Create a tenant or register its login server", runTenant},
 	{"version", "Show the version", runVersion},
 }
 
