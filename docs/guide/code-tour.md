@@ -38,7 +38,7 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 3. `page` in `internal/store/search.go` reads one page, plus one record to see whether there is another page.
 4. The audit record names every patient on the page.
 
-The values a search looks at are saved with each record by `index.go`. To add a search parameter, add a line to the list in `internal/search/param.go`. `openfmr migrate` then indexes the existing records. If you change how values are read from a record, raise `extractorVersion` in the same file.
+The values a search looks at are saved with each record by `index.go`. The official search parameters are in `internal/search/parameters.txt`, which `internal/fhir/generate` makes. The choices that are ours, such as each type's main date, are in `internal/search/param.go`. `openfmr migrate` then indexes the existing records. If you change how values are read from a record, raise `extractorVersion` in the same file.
 
 ## Where the FHIR rules come from
 

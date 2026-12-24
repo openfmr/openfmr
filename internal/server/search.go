@@ -43,8 +43,13 @@ func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
 		return nil, err
 	}
 	// Included records need the same permission as searching for them directly.
-	if q.Include && !r.principal.Can(auth.Search, "Patient") || q.RevInclude && !r.principal.Can(auth.Search, "Observation") {
-		return nil, errForbidden
+	for _, i := range q.Includes {
+		for _, typ := range i.Types() {
+			if !r.principal.Can(auth.Search, typ) {
+				return nil, &problem{http.StatusForbidden, "forbidden", "_include or _revinclude could add " + typ +
+					" records, which your token does not allow; name one type, such as Observation:subject:Patient", nil}
+			}
+		}
 	}
 	result, err := tx.Search(r.Context(), q)
 	if err != nil {

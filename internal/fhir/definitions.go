@@ -49,7 +49,9 @@ type valueSet struct {
 	name  string
 	codes map[string][]string // by code system
 	any   map[string]bool     // every code, for elements that are only a code
-	list  []string            // the same, in order
+
+	systems map[string]string // the code system of each code
+	list    []string          // the same, in order
 }
 
 var (
@@ -132,7 +134,7 @@ func loadDefinitions(text string) error {
 				d.elements[name].rules = append(d.elements[name].rules, r)
 			}
 		case f[0] == "@values":
-			d, set = nil, &valueSet{name: f[1], codes: map[string][]string{}, any: map[string]bool{}}
+			d, set = nil, &valueSet{name: f[1], codes: map[string][]string{}, any: map[string]bool{}, systems: map[string]string{}}
 			if len(f) == 2 { // otherwise the codes are not part of FHIR
 				sets[f[1]] = set
 			}
@@ -141,6 +143,7 @@ func loadDefinitions(text string) error {
 			for _, code := range f[1:] {
 				if !set.any[code] {
 					set.any[code] = true
+					set.systems[code] = f[0]
 					set.list = append(set.list, code)
 				}
 			}
@@ -238,3 +241,23 @@ func (d *definition) choice(name string) string {
 
 // has reports whether a code belongs to the set. Without a system only the code is compared.
 func (s *valueSet) has(system, code string) bool { return slices.Contains(s.codes[system], code) }
+
+// SingleValue reports whether a simple path such as "Encounter.period" exists and can have only one value.
+func SingleValue(path string) bool {
+	typ, rest, _ := strings.Cut(path, ".")
+	for _, name := range strings.Split(rest, ".") {
+		d := definitions[typ]
+		if d == nil {
+			return false
+		}
+		if names := d.choices[name]; len(names) > 0 {
+			name = names[0]
+		}
+		e := d.elements[name]
+		if e == nil || e.repeats {
+			return false
+		}
+		typ = e.typ
+	}
+	return true
+}

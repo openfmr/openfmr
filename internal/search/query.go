@@ -19,22 +19,42 @@ const (
 	maxCount     = 100
 	maxClauses   = 30
 	maxValues    = 100
+	maxIncludes  = 10
 )
 
 // Query is a search request that has been checked and understood.
 type Query struct {
-	Type       string
-	Clauses    []Clause // all must match
-	ByDate     bool     // sort by the promoted date; otherwise by last update
-	Ascending  bool
-	Count      int
-	Total      bool // the caller wants to know how many match
-	OnlyTotal  bool // and nothing else
-	After      *Cursor
-	Include    bool // add the patients that the results are about
-	RevInclude bool // add the observations about the patients found
+	Type      string
+	Clauses   []Clause // all must match
+	ByDate    bool     // sort by the promoted date; otherwise by last update
+	Ascending bool
+	Count     int
+	Total     bool // the caller wants to know how many match
+	OnlyTotal bool // and nothing else
+	After     *Cursor
+	Includes  []Include
 
 	form url.Values
+}
+
+// Include asks for linked resources to be added to the results.
+type Include struct {
+	Param  *Param // the link
+	Target string // for a forward link: only this type; empty means any
+	Back   bool   // add the resources that link to the results, instead of those that results link to
+}
+
+// Types returns the resource types that an Include can add.
+func (i Include) Types() []string {
+	switch {
+	case i.Back:
+		return []string{i.Param.Type}
+	case i.Target != "":
+		return []string{i.Target}
+	case len(i.Param.Targets) == 0:
+		return fhir.Types
+	}
+	return i.Param.Targets
 }
 
 // Clause is one condition. It matches when any of its values does.
@@ -90,8 +110,7 @@ func unsupported(param, message string) error { return &Error{param, message, tr
 // Anything it does not know is an error. FHIR lets a server ignore unknown parameters,
 // but that would return more records than were asked for, which is dangerous in health care.
 func Parse(resourceType string, form url.Values, base string, zone *time.Location, now time.Time) (*Query, error) {
-	hasDate := slices.ContainsFunc(Params(resourceType), func(p *Param) bool { return p.Promoted == DateColumn })
-	q := &Query{Type: resourceType, ByDate: hasDate, Count: defaultCount, form: form}
+	q := &Query{Type: resourceType, ByDate: DateParam(resourceType) != nil, Count: defaultCount, form: form}
 
 	names := make([]string, 0, len(form))
 	for name := range form {
@@ -100,7 +119,7 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 	slices.Sort(names) // so that the same request always gives the same answer
 	for _, name := range names {
 		values := form[name]
-		if known, err := q.control(name, values, hasDate); err != nil {
+		if known, err := q.control(name, values); err != nil {
 			return nil, err
 		} else if known {
 			continue
@@ -120,19 +139,17 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 }
 
 // control handles the parameters that change the answer rather than select records.
-func (q *Query) control(name string, values []string, hasDate bool) (known bool, err error) {
+func (q *Query) control(name string, values []string) (known bool, err error) {
 	switch name {
 	case "_include", "_revinclude": // may be repeated
 		for _, v := range values {
-			switch {
-			case q.Type == "Observation" && name == "_include" &&
-				slices.Contains([]string{"Observation:patient", "Observation:subject", "Observation:patient:Patient", "Observation:subject:Patient"}, v):
-				q.Include = true
-			case q.Type == "Patient" && name == "_revinclude" &&
-				slices.Contains([]string{"Observation:patient", "Observation:subject"}, v):
-				q.RevInclude = true
-			default:
-				return true, unsupported(name, "this value is not supported; see /metadata")
+			i, err := q.include(name, v)
+			if err != nil {
+				return true, err
+			}
+			q.Includes = append(q.Includes, i)
+			if len(q.Includes) > maxIncludes {
+				return true, unsupported(name, fmt.Sprintf("at most %d are allowed", maxIncludes))
 			}
 		}
 		return true, nil
@@ -160,10 +177,12 @@ func (q *Query) control(name string, values []string, hasDate bool) (known bool,
 		switch {
 		case key == "_lastUpdated":
 			q.ByDate = false
-		case key == "date" && hasDate:
+		case DateParam(q.Type) != nil && key == DateParam(q.Type).Code:
 			q.ByDate = true
+		case DateParam(q.Type) != nil:
+			return true, unsupported(name, "must be one of: _lastUpdated, "+DateParam(q.Type).Code)
 		default:
-			return true, unsupported(name, "only one sort order is supported: _lastUpdated, or date for Observation")
+			return true, unsupported(name, "must be _lastUpdated")
 		}
 	case "_total":
 		switch v {
@@ -185,6 +204,33 @@ func (q *Query) control(name string, values []string, hasDate bool) (known bool,
 		q.After, err = parseCursor(v)
 	}
 	return true, err
+}
+
+// include reads a value such as "Observation:patient" or "Observation:subject:Patient".
+func (q *Query) include(name, value string) (Include, error) {
+	parts := strings.Split(value, ":")
+	if len(parts) < 2 || len(parts) > 3 {
+		return Include{}, bad(name, "must be a resource type and a parameter, such as Observation:patient")
+	}
+	i := Include{Param: Find(parts[0], parts[1]), Back: name == "_revinclude"}
+	if i.Param == nil || i.Param.Kind != Reference {
+		return i, unsupported(name, "there is no such link on this server; see /metadata")
+	}
+	if len(parts) == 3 {
+		i.Target = parts[2]
+	}
+	possible := func(typ string) bool {
+		return fhir.IsType(typ) && (len(i.Param.Targets) == 0 || slices.Contains(i.Param.Targets, typ))
+	}
+	switch {
+	case i.Back && (!possible(q.Type) || i.Target != "" && i.Target != q.Type):
+		return i, bad(name, "this link does not lead to "+q.Type)
+	case !i.Back && i.Param.Type != q.Type:
+		return i, bad(name, "must be a link from "+q.Type)
+	case !i.Back && i.Target != "" && !possible(i.Target):
+		return i, bad(name, "this link does not lead to that type")
+	}
+	return i, nil
 }
 
 func parseClause(resourceType, name, text, base string, zone *time.Location, now time.Time) (Clause, error) {
@@ -218,7 +264,7 @@ func parseClause(resourceType, name, text, base string, zone *time.Location, now
 	case modifier == "not" && p.Kind == Token:
 		c.Not = true
 	case (modifier == "exact" || modifier == "contains") && p.Kind == String:
-	case p.Kind == Reference && fhir.IsResource(modifier) && (len(p.targets) == 0 || slices.Contains(p.targets, modifier)):
+	case p.Kind == Reference && fhir.IsResource(modifier) && (len(p.Targets) == 0 || slices.Contains(p.Targets, modifier)):
 		refType = modifier
 	default:
 		return c, unsupported(name, "this modifier is not supported here")
@@ -290,10 +336,10 @@ func parseValue(p *Param, modifier, refType, text, base string, zone *time.Locat
 			v.When = Range{v.When.Low.Add(-gap), v.When.High.Add(gap)}
 		}
 
-	case Quantity:
+	case Quantity, Numeric:
 		v.Prefix, text = prefix(text)
 		parts := split(text, '|')
-		if len(parts) != 1 && len(parts) != 3 {
+		if len(parts) != 1 && (len(parts) != 3 || p.Kind == Numeric) {
 			return v, errors.New("must be a number, or number|system|unit")
 		}
 		if v.Number, err = ParseNumber(parts[0]); err != nil {
@@ -329,8 +375,8 @@ func parseValue(p *Param, modifier, refType, text, base string, zone *time.Locat
 		v.RefType, v.RefID, v.URL = r.Type, r.ID, r.URL
 		if r.Type == "" && fhir.ValidID(text) {
 			v.RefID, v.URL = text, ""
-			if len(p.targets) == 1 {
-				v.RefType = p.targets[0]
+			if len(p.Targets) == 1 {
+				v.RefType = p.Targets[0]
 			}
 		}
 

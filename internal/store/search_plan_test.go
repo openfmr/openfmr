@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"net/url"
 	"strings"
@@ -40,6 +41,10 @@ func TestSearchesUseIndexes(t *testing.T) {
 			SELECT 1, rid, $1, 'mg', s_low, s_high, s_low, s_high FROM resource WHERE res_type = 'Observation'`, []any{param("Observation.value-quantity")}},
 		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code) SELECT 1, rid, $1, 1, 'final' FROM resource WHERE res_type = 'Observation'`,
 			[]any{param("Observation.status")}},
+		{`INSERT INTO idx_reference (tenant_id, rid, param_id, target_type, target_id)
+			SELECT 1, rid, $1, 'Encounter', 'e' || rid % 20000 FROM resource WHERE res_type = 'Observation'`, []any{param("Observation.encounter")}},
+		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content)
+			SELECT 1, 'Encounter', 'e' || n, 1, '2025-01-01', '{"resourceType":"Encounter"}' FROM generate_series(1, 20000) n`, nil},
 		{`VACUUM ANALYZE`, nil},
 	} {
 		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
@@ -90,20 +95,10 @@ func TestSearchesUseIndexes(t *testing.T) {
 				return err
 			}
 			sql, _ := b.selectRows(segment{limit: 21})
-			var out []byte
-			if err := tx.tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, b.args...).Scan(&out); err != nil {
+			pages, out, err := explain(ctx, tx, sql, b.args)
+			if err != nil {
 				return err
 			}
-			var plan []struct {
-				Plan struct {
-					Hit  int `json:"Shared Hit Blocks"`
-					Read int `json:"Shared Read Blocks"`
-				}
-			}
-			if err := json.Unmarshal(out, &plan); err != nil {
-				return err
-			}
-			pages := plan[0].Plan.Hit + plan[0].Plan.Read
 			t.Logf("%4d pages  %s", pages, tt.query)
 			if pages > tt.pages {
 				t.Errorf("%s read %d pages, want at most %d\n%s\n%s", tt.query, pages, tt.pages, sql, out)
@@ -114,6 +109,53 @@ func TestSearchesUseIndexes(t *testing.T) {
 			t.Fatalf("%s: %v", tt.query, err)
 		}
 	}
+
+	// Each of these starts from a page of 20 results.
+	for _, tt := range []struct {
+		from, name string
+		back       bool
+		pages      int
+	}{
+		{"Observation", "Observation.patient", false, 400},
+		{"Observation", "Observation.encounter", false, 400},
+		{"Patient", "Observation.patient", true, 800}, // adds 400 observations
+		{"Encounter", "Observation.encounter", true, 1000},
+	} {
+		typ, code, _ := strings.Cut(tt.name, ".")
+		err := s.InTenant(ctx, a, func(tx *Tx) error {
+			var rids []int64
+			if err := tx.tx.QueryRow(ctx, `SELECT array_agg(rid) FROM (SELECT rid FROM resource WHERE res_type = $1 ORDER BY rid LIMIT 20) x`, tt.from).Scan(&rids); err != nil {
+				return err
+			}
+			sql, args := tx.includeSQL(search.Include{Param: search.Find(typ, code), Back: tt.back}, tt.from, rids)
+			pages, out, err := explain(ctx, tx, sql, args)
+			t.Logf("%4d pages  include %s, back %v", pages, tt.name, tt.back)
+			if pages > tt.pages {
+				t.Errorf("%s read %d pages, want at most %d\n%s", tt.name, pages, tt.pages, out)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// explain runs a query and returns the number of pages it read, and its plan.
+func explain(ctx context.Context, tx *Tx, sql string, args []any) (pages int, out []byte, err error) {
+	if err := tx.tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, args...).Scan(&out); err != nil {
+		return 0, nil, err
+	}
+	var plan []struct {
+		Plan struct {
+			Hit  int `json:"Shared Hit Blocks"`
+			Read int `json:"Shared Read Blocks"`
+		}
+	}
+	if err := json.Unmarshal(out, &plan); err != nil {
+		return 0, nil, err
+	}
+	return plan[0].Plan.Hit + plan[0].Plan.Read, out, nil
 }
 
 // Without the server's address, records that use full addresses would be missing from searches.

@@ -1,4 +1,5 @@
-// Command generate turns the official FHIR R4 definitions into definitions.txt.
+// Command generate turns the official FHIR R4 definitions into definitions.txt, and the
+// official search parameters into ../search/parameters.txt.
 //
 // Download https://hl7.org/fhir/R4/definitions.json.zip, then run in internal/fhir:
 //
@@ -28,6 +29,18 @@ type resource struct {
 	Snapshot struct{ Element []element }
 	Compose  struct{ Include, Exclude []include }
 	Concept  []concept
+
+	// For search parameters and compartments.
+	Code       string
+	Base       []string
+	Type       string
+	Expression string
+	Target     []string
+	XpathUsage string
+	Resource   []struct {
+		Code  string
+		Param []string
+	}
 }
 
 type element struct {
@@ -88,6 +101,73 @@ func main() {
 	}
 	g.valueSets()
 	check(os.WriteFile("definitions.txt", g.out.Bytes(), 0o644))
+
+	g.out.Reset()
+	g.line("# Made by internal/fhir/generate from the official FHIR R4 (4.0.1) search parameters. Do not edit.")
+	g.line("# FHIR is published by HL7 under Creative Commons CC0. The format is explained in param.go.")
+	g.searchParameters(read(z, "search-parameters.json"))
+	for _, r := range read(z, "profiles-resources.json") {
+		if r.ResourceType != "CompartmentDefinition" || r.Code != "Patient" {
+			continue
+		}
+		for _, c := range r.Resource {
+			if len(c.Param) > 0 {
+				g.line("@patient", c.Code, strings.Join(c.Param, "|"))
+			}
+		}
+	}
+	check(os.WriteFile("../search/parameters.txt", g.out.Bytes(), 0o644))
+}
+
+// searchParameters writes one line for each resource type and parameter.
+func (g *generator) searchParameters(list []resource) {
+	var lines []string
+	for _, r := range list {
+		switch {
+		case r.Expression == "" || r.Type == "composite" || r.Type == "special" || r.XpathUsage != "normal":
+			continue // not supported
+		case slices.Contains(r.Base, "Resource") || slices.Contains(r.Base, "DomainResource"):
+			continue // the same for every type, so written by hand in param.go
+		}
+		for _, base := range r.Base {
+			// The expression covers every type the parameter is for.
+			var parts []string
+			for _, part := range split(r.Expression) {
+				if strings.HasPrefix(strings.TrimLeft(part, "("), base+".") {
+					parts = append(parts, part)
+				}
+			}
+			if len(parts) == 0 && len(r.Base) == 1 {
+				parts = split(r.Expression) // a few leave the type out
+			}
+			if len(parts) == 0 {
+				fail("no expression for " + base + "." + r.Code)
+			}
+			targets := strings.Join(r.Target, "|")
+			lines = append(lines, strings.Join([]string{base, r.Code, r.Type, strings.Join(parts, " | "), targets}, "\t"))
+		}
+	}
+	slices.Sort(lines)
+	for _, line := range lines {
+		g.line(line)
+	}
+}
+
+// split divides an expression at each | that is not in brackets.
+func split(s string) (parts []string) {
+	depth, start := 0, 0
+	for i, r := range s {
+		switch {
+		case r == '(':
+			depth++
+		case r == ')':
+			depth--
+		case r == '|' && depth == 0:
+			parts = append(parts, strings.TrimSpace(s[start:i]))
+			start = i + 1
+		}
+	}
+	return append(parts, strings.TrimSpace(s[start:]))
 }
 
 type generator struct {
@@ -265,7 +345,7 @@ func read(z *zip.Reader, name string) (list []resource) {
 	for _, e := range bundle.Entry {
 		var kind struct{ ResourceType string }
 		check(json.Unmarshal(e.Resource, &kind))
-		if !slices.Contains([]string{"StructureDefinition", "ValueSet", "CodeSystem"}, kind.ResourceType) {
+		if !slices.Contains([]string{"StructureDefinition", "ValueSet", "CodeSystem", "SearchParameter", "CompartmentDefinition"}, kind.ResourceType) {
 			continue
 		}
 		var r resource

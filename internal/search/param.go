@@ -3,7 +3,9 @@
 package search
 
 import (
+	_ "embed"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/openfmr/openfmr/internal/fhir"
@@ -17,6 +19,7 @@ const (
 	Token     Kind = "token"
 	String    Kind = "string"
 	Date      Kind = "date"
+	Numeric   Kind = "number"
 	Quantity  Kind = "quantity"
 	Reference Kind = "reference"
 	URI       Kind = "uri"
@@ -39,34 +42,34 @@ type Param struct {
 	Type     string // the resource type
 	Code     string // the name used in the address
 	Kind     Kind
-	Paths    []string // where the values are; see fhir.Find
 	Promoted Promoted // empty for most parameters
 	Expands  []string // this parameter means any of these others, and stores nothing itself
+	Targets  []string // the resource types a reference may point to; empty means any
 
-	system  string   // the code system of a plain code, such as gender
-	targets []string // the resource types a reference may point to; empty means any
-	fold    bool     // ignore upper and lower case in a token
-	special string   // values that need their own rule
+	expression *fhir.Expression
+	fold       bool // ignore upper and lower case in a token
+	deceased   bool // needs its own rule
 }
 
 // extractorVersion must go up when the values read from a resource change,
 // for example when text is normalised differently. Existing resources are then indexed again.
-const extractorVersion = 1
+const extractorVersion = 2
 
 // Expression describes how the values are found. When it changes, resources are indexed again.
 func (p *Param) Expression() string {
-	return fmt.Sprintf("v%d %s %s %s %v %v", extractorVersion, strings.Join(p.Paths, " | "), p.special, p.system, p.targets, p.fold)
+	return fmt.Sprintf("v%d %s %v %v", extractorVersion, p.expression, p.Targets, p.fold)
 }
 
 // Params returns the parameters of a resource type, in a fixed order.
 func Params(resourceType string) []*Param { return params[resourceType] }
 
 // Find returns one parameter, or nil.
-func Find(resourceType, code string) *Param {
-	for _, p := range params[resourceType] {
-		if p.Code == code {
-			return p
-		}
+func Find(resourceType, code string) *Param { return byCode[resourceType+"."+code] }
+
+// DateParam returns the parameter for a type's main date, which results are sorted by, or nil.
+func DateParam(resourceType string) *Param {
+	if code := mainDates[resourceType]; code != "" {
+		return Find(resourceType, code)
 	}
 	return nil
 }
@@ -77,78 +80,127 @@ var (
 	lastUpdatedParam = &Param{Code: "_lastUpdated", Kind: Date}
 )
 
+// common are the parameters that every type has.
 var common = []Param{
-	{Code: "_tag", Kind: Token, Paths: []string{"meta.tag"}},
-	{Code: "_security", Kind: Token, Paths: []string{"meta.security"}},
-	{Code: "_profile", Kind: URI, Paths: []string{"meta.profile"}},
+	{Code: "_tag", Kind: Token, expression: compile("meta.tag")},
+	{Code: "_security", Kind: Token, expression: compile("meta.security")},
+	{Code: "_profile", Kind: URI, expression: compile("meta.profile")},
+	{Code: "_source", Kind: URI, expression: compile("meta.source")},
 }
 
-var params = build(map[string][]Param{
-	"Patient": {
-		{Code: "identifier", Kind: Token, Paths: []string{"identifier"}},
-		{Code: "active", Kind: Token, Paths: []string{"active"}},
-		{Code: "name", Kind: String, Paths: []string{"name"}},
-		{Code: "family", Kind: String, Paths: []string{"name.family"}},
-		{Code: "given", Kind: String, Paths: []string{"name.given"}},
-		{Code: "telecom", Kind: Token, Paths: []string{"telecom"}, fold: true},
-		{Code: "phone", Kind: Token, Paths: []string{"telecom[system=phone]"}, fold: true},
-		{Code: "email", Kind: Token, Paths: []string{"telecom[system=email]"}, fold: true},
-		{Code: "gender", Kind: Token, Paths: []string{"gender"}, system: "http://hl7.org/fhir/administrative-gender"},
-		{Code: "birthdate", Kind: Date, Paths: []string{"birthDate"}},
-		{Code: "death-date", Kind: Date, Paths: []string{"deceasedDateTime"}},
-		{Code: "deceased", Kind: Token, special: "deceased"},
-		{Code: "address", Kind: String, Paths: []string{"address"}},
-		{Code: "address-city", Kind: String, Paths: []string{"address.city"}},
-		{Code: "address-state", Kind: String, Paths: []string{"address.state"}},
-		{Code: "address-country", Kind: String, Paths: []string{"address.country"}},
-		{Code: "address-postalcode", Kind: String, Paths: []string{"address.postalCode"}},
-		{Code: "address-use", Kind: Token, Paths: []string{"address.use"}, system: "http://hl7.org/fhir/address-use"},
-		{Code: "language", Kind: Token, Paths: []string{"communication.language"}},
-		{Code: "general-practitioner", Kind: Reference, Paths: []string{"generalPractitioner"}},
-		{Code: "organization", Kind: Reference, Paths: []string{"managingOrganization"}, targets: []string{"Organization"}},
-		{Code: "link", Kind: Reference, Paths: []string{"link.other"}},
-	},
-	"Observation": {
-		{Code: "identifier", Kind: Token, Paths: []string{"identifier"}},
-		{Code: "status", Kind: Token, Paths: []string{"status"}, system: "http://hl7.org/fhir/observation-status"},
-		{Code: "category", Kind: Token, Paths: []string{"category"}},
-		{Code: "code", Kind: Token, Paths: []string{"code"}, Promoted: CodeColumn},
-		{Code: "patient", Kind: Reference, Paths: []string{"subject"}, Promoted: PatientColumn, targets: []string{"Patient"}},
-		{Code: "subject", Kind: Reference, Paths: []string{"subject"}, Promoted: PatientColumn},
-		{Code: "date", Kind: Date, Paths: []string{"effectiveDateTime", "effectivePeriod", "effectiveInstant", "effectiveTiming"}, Promoted: DateColumn},
-		{Code: "value-quantity", Kind: Quantity, Paths: []string{"valueQuantity"}, Promoted: ValueColumn},
-		{Code: "value-concept", Kind: Token, Paths: []string{"valueCodeableConcept"}},
-		{Code: "value-string", Kind: String, Paths: []string{"valueString", "valueCodeableConcept.text"}},
-		{Code: "value-date", Kind: Date, Paths: []string{"valueDateTime", "valuePeriod"}},
-		{Code: "data-absent-reason", Kind: Token, Paths: []string{"dataAbsentReason"}},
-		{Code: "method", Kind: Token, Paths: []string{"method"}},
-		{Code: "component-code", Kind: Token, Paths: []string{"component.code"}},
-		{Code: "component-value-quantity", Kind: Quantity, Paths: []string{"component.valueQuantity"}},
-		{Code: "component-value-concept", Kind: Token, Paths: []string{"component.valueCodeableConcept"}},
-		{Code: "component-data-absent-reason", Kind: Token, Paths: []string{"component.dataAbsentReason"}},
-		{Code: "combo-code", Kind: Token, Expands: []string{"code", "component-code"}},
-		{Code: "combo-value-quantity", Kind: Quantity, Expands: []string{"value-quantity", "component-value-quantity"}},
-		{Code: "combo-value-concept", Kind: Token, Expands: []string{"value-concept", "component-value-concept"}},
-		{Code: "combo-data-absent-reason", Kind: Token, Expands: []string{"data-absent-reason", "component-data-absent-reason"}},
-		{Code: "encounter", Kind: Reference, Paths: []string{"encounter"}, targets: []string{"Encounter"}},
-		{Code: "performer", Kind: Reference, Paths: []string{"performer"}},
-		{Code: "based-on", Kind: Reference, Paths: []string{"basedOn"}},
-		{Code: "part-of", Kind: Reference, Paths: []string{"partOf"}},
-		{Code: "focus", Kind: Reference, Paths: []string{"focus"}},
-		{Code: "has-member", Kind: Reference, Paths: []string{"hasMember"}},
-		{Code: "derived-from", Kind: Reference, Paths: []string{"derivedFrom"}},
-		{Code: "specimen", Kind: Reference, Paths: []string{"specimen"}, targets: []string{"Specimen"}},
-		{Code: "device", Kind: Reference, Paths: []string{"device"}},
-	},
-})
+// mainDates chooses the date that matters most for each type of clinical or administrative
+// record. It must have one value at most. Results are sorted by it, the newest first.
+var mainDates = map[string]string{
+	"AllergyIntolerance": "date", "Appointment": "date", "AuditEvent": "date", "Basic": "created", "Bundle": "timestamp",
+	"CarePlan": "date", "CareTeam": "date", "ChargeItem": "occurrence", "Claim": "created", "ClaimResponse": "created",
+	"ClinicalImpression": "date", "Communication": "sent", "CommunicationRequest": "authored", "Composition": "date",
+	"Condition": "recorded-date", "Consent": "date", "Contract": "issued", "CoverageEligibilityRequest": "created",
+	"CoverageEligibilityResponse": "created", "DetectedIssue": "identified", "DeviceRequest": "authored-on",
+	"DiagnosticReport": "date", "DocumentManifest": "created", "DocumentReference": "date", "Encounter": "date",
+	"EpisodeOfCare": "date", "ExplanationOfBenefit": "created", "FamilyMemberHistory": "date", "Flag": "date",
+	"Goal": "start-date", "ImagingStudy": "started", "Immunization": "date", "ImmunizationEvaluation": "date",
+	"ImmunizationRecommendation": "date", "Invoice": "date", "List": "date", "MeasureReport": "date", "Media": "created",
+	"MedicationAdministration": "effective-time", "MedicationDispense": "whenhandedover", "MedicationRequest": "authoredon",
+	"MedicationStatement": "effective", "NutritionOrder": "datetime", "Observation": "date", "PaymentNotice": "created",
+	"PaymentReconciliation": "created", "Procedure": "date", "Provenance": "recorded", "QuestionnaireResponse": "authored",
+	"RequestGroup": "authored", "RiskAssessment": "date", "ServiceRequest": "authored", "Slot": "start",
+	"Specimen": "collected", "SupplyRequest": "date", "Task": "authored-on", "VisionPrescription": "datewritten",
+}
 
-func build(source map[string][]Param) map[string][]*Param {
-	all := map[string][]*Param{}
-	for _, typ := range fhir.Types {
-		for _, p := range append(source[typ], common...) {
-			p.Type = typ
-			all[typ] = append(all[typ], &p)
+// combined are parameters that only join others, so their values are not stored twice.
+var combined = map[string][]string{
+	"Observation.combo-code":               {"code", "component-code"},
+	"Observation.combo-value-quantity":     {"value-quantity", "component-value-quantity"},
+	"Observation.combo-value-concept":      {"value-concept", "component-value-concept"},
+	"Observation.combo-data-absent-reason": {"data-absent-reason", "component-data-absent-reason"},
+}
+
+// parameters.txt holds the official search parameters. Fields are separated by tabs:
+//
+//	type  code  kind  FHIRPath expression  reference targets
+//	@patient  type  the parameters that say which patients a record belongs to
+//
+//go:embed parameters.txt
+var parametersText string
+
+var (
+	params = map[string][]*Param{}
+	byCode = map[string]*Param{}
+
+	// compartment lists the parameters that say whose record a resource is part of.
+	compartment = map[string][]*Param{}
+)
+
+func init() {
+	for line := range strings.Lines(parametersText) {
+		f := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+		switch {
+		case f[0] == "@patient" && f[1] != "Patient":
+			// FHIR also puts a patient in the records of the patients it links to. A Patient
+			// belongs only to itself here, because the link may be to a different person.
+			for _, code := range strings.Split(f[2], "|") {
+				if p := Find(f[1], code); p != nil {
+					compartment[f[1]] = append(compartment[f[1]], p)
+				}
+			}
+		case line[0] != '#' && line[0] != '@' && fhir.IsType(f[0]):
+			p := &Param{Type: f[0], Code: f[1], Kind: Kind(f[2]), Expands: combined[f[0]+"."+f[1]], expression: compile(f[3])}
+			if f[4] != "" {
+				p.Targets = strings.Split(f[4], "|")
+			}
+			if strings.HasSuffix(f[3], "resolve() is Patient)") && !strings.Contains(f[3], " | ") {
+				p.Targets = []string{"Patient"} // the official list also has Group, which can't match
+			}
+			p.fold = slices.Contains([]string{"telecom", "phone", "email"}, p.Code)
+			p.deceased = p.Type == "Patient" && p.Code == "deceased"
+			add(p)
 		}
 	}
-	return all
+	for _, typ := range fhir.Types {
+		for _, p := range common {
+			p.Type = typ
+			add(&p)
+		}
+		promote(typ)
+	}
+}
+
+func add(p *Param) {
+	params[p.Type] = append(params[p.Type], p)
+	byCode[p.Type+"."+p.Code] = p
+}
+
+// promote chooses the parameters whose values are kept in the resource table.
+func promote(typ string) {
+	path := func(p *Param) string {
+		return strings.TrimSuffix(p.expression.String(), ".where(resolve() is Patient)")
+	}
+	patient, subject := Find(typ, "patient"), Find(typ, "subject")
+	if patient == nil {
+		patient = subject
+	}
+	// The column holds one patient, so an element with several can't use it.
+	if patient != nil && fhir.SingleValue(path(patient)) {
+		patient.Promoted = PatientColumn
+		if subject != nil && path(subject) == path(patient) {
+			subject.Promoted = PatientColumn
+		}
+	}
+	if code := Find(typ, "code"); code != nil && code.Kind == Token {
+		code.Promoted = CodeColumn
+	}
+	if date := DateParam(typ); date != nil {
+		date.Promoted = DateColumn
+	}
+	if typ == "Observation" {
+		Find(typ, "value-quantity").Promoted = ValueColumn
+	}
+}
+
+func compile(source string) *fhir.Expression {
+	x, err := fhir.Compile(source)
+	if err != nil {
+		panic("search parameter: " + err.Error()) // built into the program, so a test catches this
+	}
+	return x
 }

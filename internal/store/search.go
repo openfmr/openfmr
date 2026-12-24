@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -60,21 +59,19 @@ func (t *Tx) Search(ctx context.Context, q *search.Query) (*Result, error) {
 		last := rows[len(rows)-1]
 		res.Next = &search.Cursor{ID: last.id, Key: cursorKey(last.key)}
 	}
-	var rids, patients []int64
+	rids := []int64{}
+	seen := map[int64]bool{}
 	for _, r := range rows {
 		res.Matches = append(res.Matches, Found{q.Type, r.id, r.content})
 		rids = append(rids, r.rid)
-		if r.patient != nil && !slices.Contains(patients, *r.patient) {
-			patients = append(patients, *r.patient)
+		seen[r.rid] = true
+	}
+	for _, i := range q.Includes {
+		if err := t.include(ctx, res, i, q.Type, rids, seen); err != nil {
+			return nil, err
 		}
 	}
-	if q.Include && len(patients) > 0 {
-		res.Included, err = t.include(ctx, "Patient", `rid = ANY($3)`, patients)
-	}
-	if q.RevInclude && len(rids) > 0 {
-		res.Included, err = t.include(ctx, "Observation", `s_patient = ANY($3)`, rids)
-	}
-	return res, err
+	return res, nil
 }
 
 func (t *Tx) count(ctx context.Context, b *builder) (n int, err error) {
@@ -85,18 +82,53 @@ func (t *Tx) count(ctx context.Context, b *builder) (n int, err error) {
 	return n, err
 }
 
-func (t *Tx) include(ctx context.Context, resourceType, condition string, rids []int64) ([]Found, error) {
-	rows, err := t.tx.Query(ctx, `SELECT res_type, id, content::text::bytea FROM resource
-		WHERE tenant_id = $1 AND res_type = $2 AND NOT deleted AND `+condition+` ORDER BY s_patient, s_end DESC NULLS LAST, rid DESC LIMIT $4`,
-		t.tenant, resourceType, rids, maxIncluded+1)
-	if err != nil {
-		return nil, err
+// includeSQL finds the resources on the other side of a link from, or to, these rows,
+// which are all of one type.
+func (t *Tx) includeSQL(i search.Include, resourceType string, rids []int64) (sql string, args []any) {
+	args = []any{t.tenant, rids, i.Types(), maxIncluded + 1, t.params.id(i.Param.Type, i.Param.Code)}
+	inColumn := i.Param.Promoted == search.PatientColumn // links to patients are in the resource row
+	const columns = `SELECT rid, res_type, id, convert_to(content::text, 'UTF8') FROM resource WHERE tenant_id = $1 AND NOT deleted AND `
+	const order = ` ORDER BY res_type, s_end DESC NULLS LAST, rid DESC LIMIT $4`
+	var linked string
+	switch {
+	case i.Back && inColumn && resourceType == "Patient":
+		return columns + `res_type = ANY($3) AND s_patient = ANY($2)` + order, args[:4]
+	case i.Back:
+		linked = `SELECT l.rid FROM resource r JOIN idx_reference l ON l.tenant_id = $1 AND l.param_id = $5 AND l.target_id = r.id AND l.target_type = r.res_type
+			WHERE r.tenant_id = $1 AND r.rid = ANY($2)`
+	default:
+		linked = `SELECT r.rid FROM idx_reference l JOIN resource r ON r.tenant_id = $1 AND r.res_type = l.target_type AND r.id = l.target_id
+			WHERE l.tenant_id = $1 AND l.param_id = $5 AND l.rid = ANY($2)`
+		if inColumn {
+			linked += ` UNION ALL SELECT l.s_patient FROM resource l WHERE l.tenant_id = $1 AND l.rid = ANY($2)`
+		}
 	}
-	found, err := pgx.CollectRows(rows, pgx.RowToStructByPos[Found])
-	if err == nil && len(found) > maxIncluded {
+	return columns + `res_type = ANY($3) AND rid IN (` + linked + `)` + order, args
+}
+
+// include adds linked resources to the answer. seen holds what is in it already.
+func (t *Tx) include(ctx context.Context, res *Result, i search.Include, resourceType string, rids []int64, seen map[int64]bool) error {
+	sql, args := t.includeSQL(i, resourceType, rids)
+	rows, err := t.tx.Query(ctx, sql, args...)
+	if err != nil {
+		return err
+	}
+	var rid int64
+	var f Found
+	n := 0
+	_, err = pgx.ForEachRow(rows, []any{&rid, &f.Type, &f.ID, &f.Content}, func() error {
+		n++
+		if !seen[rid] {
+			seen[rid] = true
+			res.Included = append(res.Included, f)
+		}
+		f = Found{}
+		return nil
+	})
+	if err == nil && (n > maxIncluded || len(res.Included) > maxIncluded) {
 		err = ErrTooManyIncluded
 	}
-	return found, err
+	return err
 }
 
 // row is one match, before it becomes part of a page.
@@ -104,7 +136,6 @@ type row struct {
 	key     pgtype.Timestamptz // what the results are sorted by
 	rid     int64
 	id      string
-	patient *int64
 	content []byte
 }
 
@@ -165,7 +196,7 @@ func (t *Tx) fetch(ctx context.Context, b *builder, s segment) ([]row, error) {
 		if repeats {
 			return x, r.Scan(&x.key, &x.rid)
 		}
-		return x, r.Scan(&x.key, &x.rid, &x.id, &x.patient, &x.content)
+		return x, r.Scan(&x.key, &x.rid, &x.id, &x.content)
 	})
 	if err != nil || !repeats {
 		return list, err
@@ -181,14 +212,14 @@ func (t *Tx) fetch(ctx context.Context, b *builder, s segment) ([]row, error) {
 			rids = append(rids, x.rid)
 		}
 	}
-	rows, err = t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, rid, id, s_patient, content::text::bytea FROM resource r
+	rows, err = t.tx.Query(ctx, `SELECT `+b.sortColumn("r")+`, rid, id, convert_to(content::text, 'UTF8') FROM resource r
 		WHERE tenant_id = $1 AND rid = ANY($2)`, t.tenant, rids)
 	if err != nil {
 		return nil, err
 	}
 	list = make([]row, len(rids))
 	var x row
-	_, err = pgx.ForEachRow(rows, []any{&x.key, &x.rid, &x.id, &x.patient, &x.content}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&x.key, &x.rid, &x.id, &x.content}, func() error {
 		list[seen[x.rid]] = x
 		x = row{}
 		return nil
