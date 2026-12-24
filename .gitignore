@@ -1,0 +1,6 @@
+/bin/
+/openfmr
+*.test
+*.out
+.env
+.DS_Store
