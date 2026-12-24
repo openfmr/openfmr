@@ -18,6 +18,19 @@ func (s *Server) metadata(r *request) *response {
 		interactions = append(interactions, fhir.Object{"code": code})
 	}
 	resources := []any{}
+	links, backLinks := map[string][]any{}, map[string][]any{}
+	for _, typ := range fhir.Types {
+		for _, p := range search.Params(typ) {
+			if p.Kind != search.Reference {
+				continue
+			}
+			link := typ + ":" + p.Code
+			links[typ] = append(links[typ], link)
+			for _, target := range p.Targets {
+				backLinks[target] = append(backLinks[target], link)
+			}
+		}
+	}
 	for _, typ := range fhir.Types {
 		params := []any{
 			fhir.Object{"name": "_id", "type": "token"},
@@ -39,11 +52,11 @@ func (s *Server) metadata(r *request) *response {
 			"referencePolicy":   []any{"literal"},
 			"searchParam":       params,
 		}
-		switch typ {
-		case "Observation":
-			resource["searchInclude"] = []any{"Observation:patient", "Observation:subject"}
-		case "Patient":
-			resource["searchRevInclude"] = []any{"Observation:patient", "Observation:subject"}
+		if len(links[typ]) > 0 {
+			resource["searchInclude"] = links[typ]
+		}
+		if len(backLinks[typ]) > 0 {
+			resource["searchRevInclude"] = backLinks[typ]
 		}
 		resources = append(resources, resource)
 	}

@@ -12,27 +12,49 @@ import (
 
 const base = "https://x.example/a/fhir"
 
-func TestEveryPathExists(t *testing.T) {
+func TestParameters(t *testing.T) {
+	total := 0
 	for _, typ := range fhir.Types {
-		if len(Params(typ)) == 0 {
-			t.Errorf("%s has no search parameters", typ)
-		}
 		seen := map[string]bool{}
+		promoted := map[Promoted]int{}
 		for _, p := range Params(typ) {
+			total++
 			if seen[p.Code] {
 				t.Errorf("%s.%s is listed twice", typ, p.Code)
 			}
 			seen[p.Code] = true
-			for _, path := range p.Paths {
-				if !fhir.HasPath(typ, path) {
-					t.Errorf("%s.%s: there is no element %s", typ, p.Code, path)
-				}
-			}
+			promoted[p.Promoted]++
 			for _, code := range p.Expands {
 				if Find(typ, code) == nil {
 					t.Errorf("%s.%s expands to unknown %s", typ, p.Code, code)
 				}
 			}
+			if !slices.Contains([]Kind{Token, String, Date, Numeric, Quantity, Reference, URI}, p.Kind) {
+				t.Errorf("%s.%s has unknown kind %s", typ, p.Code, p.Kind)
+			}
+		}
+		if promoted[CodeColumn] > 1 || promoted[DateColumn] > 1 || promoted[ValueColumn] > 1 {
+			t.Errorf("%s: a column has two parameters: %v", typ, promoted)
+		}
+	}
+	t.Logf("%d parameters", total)
+	// A date column holds one value, so a second one would be lost.
+	for typ, code := range mainDates {
+		p := Find(typ, code)
+		if p == nil {
+			t.Errorf("there is no %s.%s", typ, code)
+			continue
+		}
+		path := p.expression.String()
+		path, _, _ = strings.Cut(strings.TrimPrefix(path, "("), " as ")
+		if !fhir.SingleValue(path) {
+			t.Errorf("%s.%s can have several values: %s", typ, code, path)
+		}
+	}
+	for typ, want := range map[string]Promoted{"Encounter.patient": PatientColumn, "Encounter.subject": PatientColumn, "Appointment.patient": "", "Contract.patient": "", "Coverage.patient": PatientColumn, "Condition.code": CodeColumn} {
+		name, code, _ := strings.Cut(typ, ".")
+		if got := Find(name, code).Promoted; got != want {
+			t.Errorf("%s is kept in column %q, want %q", typ, got, want)
 		}
 	}
 }
@@ -126,7 +148,7 @@ func TestParseRefuses(t *testing.T) {
 		"_count=1&_count=2":                  "_count",
 		"_sort=name":                         "_sort",
 		"_sort=date":                         "_sort",
-		"_include=Patient:organization":      "_include",
+		"_include=Patient:name":              "_include",
 		"_cursor=%25":                        "_cursor",
 		"general-practitioner.name=x":        "general-practitioner.name",
 		"_has:Observation:patient:code=x":    "_has:Observation:patient:code",

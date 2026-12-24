@@ -161,11 +161,11 @@ func (b *builder) selectRows(s segment) (sql string, repeats bool) {
 				branches = append(branches, "SELECT "+b.sortColumn(alias)+" AS key, "+alias+".rid"+from)
 			case alias == "x":
 				// Only fetch the resource for rows that reach the page.
-				branches = append(branches, "SELECT x.key, x.rid, r.id, r.s_patient, r.content FROM (SELECT x.s_end AS key, x.rid"+from+") x"+
-					" JOIN LATERAL (SELECT id, s_patient, content::text::bytea AS content FROM resource r WHERE r.tenant_id = $1 AND r.rid = x.rid LIMIT 1) r ON true"+
+				branches = append(branches, "SELECT x.key, x.rid, r.id, r.content FROM (SELECT x.s_end AS key, x.rid"+from+") x"+
+					" JOIN LATERAL (SELECT id, convert_to(content::text, 'UTF8') AS content FROM resource r WHERE r.tenant_id = $1 AND r.rid = x.rid LIMIT 1) r ON true"+
 					b.order("x.key", "x.rid"))
 			default:
-				branches = append(branches, "SELECT "+b.sortColumn(alias)+" AS key, r.rid, r.id, r.s_patient, r.content::text::bytea AS content"+from)
+				branches = append(branches, "SELECT "+b.sortColumn(alias)+" AS key, r.rid, r.id, convert_to(r.content::text, 'UTF8') AS content"+from)
 			}
 		}
 	}
@@ -279,7 +279,7 @@ func (b *builder) clause(c *search.Clause, alias string) string {
 		return b.exists(p, alias, b.strings(c.Values))
 	case search.Date:
 		return b.exists(p, alias, b.dates(c.Values, "i.low", "i.high"))
-	case search.Quantity:
+	case search.Quantity, search.Numeric:
 		return b.exists(p, alias, b.quantities(c.Values))
 	case search.Reference:
 		return b.exists(p, alias, b.references(c.Values))
@@ -301,7 +301,7 @@ func not(yes bool) string {
 
 var indexTables = map[search.Kind]string{
 	search.Token: "idx_token", search.String: "idx_string", search.Date: "idx_date",
-	search.Quantity: "idx_quantity", search.Reference: "idx_reference", search.URI: "idx_uri",
+	search.Quantity: "idx_quantity", search.Numeric: "idx_quantity", search.Reference: "idx_reference", search.URI: "idx_uri",
 }
 
 // exists matches resources with a row in an index table.

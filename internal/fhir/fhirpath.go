@@ -35,6 +35,8 @@ type Item struct {
 	Type  string // the FHIR type, such as HumanName or dateTime
 	Value any    // nil for a simple value that only has extensions
 	extra any    // for a simple value: the object with its id and extensions
+
+	System string // for a plain code, the code system that FHIR says it belongs to
 }
 
 // node is one part of an expression.
@@ -163,7 +165,7 @@ func values(o Object, name string, e *element) []Item {
 	list, isList := value.([]any)
 	extras, _ := extra.([]any)
 	if !isList && !e.repeats {
-		return []Item{item(e.typ, value, extra)}
+		return []Item{e.item(value, extra)}
 	}
 	var found []Item
 	for i := range max(len(list), len(extras)) {
@@ -175,10 +177,18 @@ func values(o Object, name string, e *element) []Item {
 			x = extras[i]
 		}
 		if v != nil || x != nil {
-			found = append(found, item(e.typ, v, x))
+			found = append(found, e.item(v, x))
 		}
 	}
 	return found
+}
+
+func (e *element) item(value, extra any) Item {
+	it := item(e.typ, value, extra)
+	if code, ok := value.(string); ok && e.values != nil {
+		it.System = e.values.systems[code]
+	}
+	return it
 }
 
 func item(typ string, value, extra any) Item {
@@ -187,7 +197,7 @@ func item(typ string, value, extra any) Item {
 			typ, _ = o["resourceType"].(string)
 		}
 	}
-	return Item{typ, value, extra}
+	return Item{Type: typ, Value: value, extra: extra}
 }
 
 func children(c *context, it Item) []Item {

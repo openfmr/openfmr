@@ -59,21 +59,28 @@ const maxIndexed = 1000
 // tenant, and zone is used for dates that have no time zone.
 func Extract(resourceType string, o fhir.Object, base string, zone *time.Location) (*Values, []fhir.Issue) {
 	x := &extractor{base: base, zone: zone, values: &Values{}}
-	for _, p := range Params(resourceType) {
-		if p.special == "deceased" {
-			x.deceased(p, o)
-		}
-		for _, path := range p.Paths {
-			for _, v := range fhir.Find(resourceType, o, path) {
-				x.value(p, v)
-			}
-		}
-	}
 	v := x.values
-	for _, path := range compartmentPaths[resourceType] {
-		for _, t := range fhir.Find(resourceType, o, path) {
-			if r, ok := parseReference(str(t.Value), base); ok && r.Type == "Patient" {
-				v.Compartment = append(v.Compartment, r.ID)
+	for _, p := range Params(resourceType) {
+		if p.Expands != nil {
+			continue
+		}
+		if p.deceased {
+			x.deceased(p, o)
+			continue
+		}
+		found, err := p.expression.Find(resourceType, o)
+		if err != nil {
+			return nil, []fhir.Issue{{Path: resourceType, Message: err.Error()}}
+		}
+		for _, it := range found {
+			x.value(p, it)
+		}
+		if slices.Contains(compartment[resourceType], p) {
+			for _, it := range found {
+				ref, _ := it.Value.(fhir.Object)
+				if r, ok := parseReference(str(ref["reference"]), base); ok && r.Type == "Patient" {
+					v.Compartment = append(v.Compartment, r.ID)
+				}
 			}
 		}
 	}
@@ -86,11 +93,6 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 	return v, x.issues
 }
 
-// compartmentPaths come from the FHIR Patient compartment. A Patient always belongs to itself.
-var compartmentPaths = map[string][]string{
-	"Observation": {"subject.reference", "performer.reference"},
-}
-
 type extractor struct {
 	base   string
 	zone   *time.Location
@@ -98,8 +100,11 @@ type extractor struct {
 	issues []fhir.Issue
 }
 
-func (x *extractor) value(p *Param, t fhir.Typed) {
+func (x *extractor) value(p *Param, t fhir.Item) {
 	o, _ := t.Value.(fhir.Object)
+	if t.Value == nil {
+		return // a simple value that only has extensions
+	}
 	switch p.Kind {
 	case Token:
 		x.token(p, t)
@@ -123,9 +128,17 @@ func (x *extractor) value(p *Param, t fhir.Typed) {
 		} else if ok {
 			x.values.Dates = append(x.values.Dates, DateValue{p.Code, r})
 		}
-	case Quantity:
-		x.quantity(p, o)
+	case Quantity, Numeric:
+		x.amount(p, t)
 	case Reference:
+		if o == nil { // a canonical address, which may name a version after a |
+			address := str(t.Value)
+			x.reference(p, address)
+			if plain, _, versioned := strings.Cut(address, "|"); versioned {
+				x.reference(p, plain)
+			}
+			return
+		}
 		x.reference(p, str(o["reference"]))
 	case URI:
 		if s := str(t.Value); s != "" && x.fits(p, s) {
@@ -134,7 +147,7 @@ func (x *extractor) value(p *Param, t fhir.Typed) {
 	}
 }
 
-func (x *extractor) token(p *Param, t fhir.Typed) {
+func (x *extractor) token(p *Param, t fhir.Item) {
 	add := func(system, code string) {
 		if p.fold {
 			code = strings.ToLower(code)
@@ -164,7 +177,7 @@ func (x *extractor) token(p *Param, t fhir.Typed) {
 	case "ContactPoint":
 		add("", str(o["value"]))
 	default:
-		add(p.system, fmt.Sprint(t.Value)) // a code or a boolean
+		add(t.System, fmt.Sprint(t.Value)) // a code or a boolean
 	}
 }
 
@@ -181,7 +194,7 @@ func (x *extractor) text(p *Param, v any) {
 	}
 }
 
-func (x *extractor) period(t fhir.Typed) (Range, bool) {
+func (x *extractor) period(t fhir.Item) (Range, bool) {
 	o, _ := t.Value.(fhir.Object)
 	switch t.Type {
 	case "Period":
@@ -205,10 +218,60 @@ func (x *extractor) period(t fhir.Typed) (Range, bool) {
 				}
 			}
 		}
+		if r.Low.IsZero() {
+			repeat, _ := o["repeat"].(fhir.Object)
+			if bounds, ok := repeat["boundsPeriod"]; ok {
+				return x.period(fhir.Item{Type: "Period", Value: bounds})
+			}
+		}
 		return r, !r.Low.IsZero()
 	}
 	r, err := ParseTime(str(t.Value), x.zone)
 	return r, err == nil
+}
+
+// amount reads every kind of value that a number or quantity parameter can find.
+func (x *extractor) amount(p *Param, t fhir.Item) {
+	o, _ := t.Value.(fhir.Object)
+	switch t.Type {
+	case "decimal", "integer", "positiveInt", "unsignedInt":
+		x.quantity(p, fhir.Object{"value": t.Value})
+	case "Money":
+		x.quantity(p, fhir.Object{"value": o["value"], "system": "urn:iso:std:iso:4217", "code": o["currency"]})
+	case "Range":
+		x.limits(p, o)
+	case "SampledData": // a series of measurements, not one amount
+	default:
+		x.quantity(p, o)
+	}
+}
+
+// limits saves a Range, of which either end may be missing.
+func (x *extractor) limits(p *Param, o fhir.Object) {
+	low, _ := o["low"].(fhir.Object)
+	high, _ := o["high"].(fhir.Object)
+	unit := low
+	if unit == nil {
+		unit = high
+	}
+	v := QuantityValue{Param: p.Code, System: str(unit["system"]), Unit: str(unit["code"])}
+	if v.Unit == "" {
+		v.System, v.Unit = "", str(unit["unit"])
+	}
+	if n, err := ParseNumber(fmt.Sprint(low["value"])); err == nil {
+		v.Low = &n
+	}
+	if n, err := ParseNumber(fmt.Sprint(high["value"])); err == nil {
+		v.High = &n
+	}
+	if v.Low == nil && v.High == nil || !x.fits(p, v.System) || !x.fits(p, v.Unit) {
+		return
+	}
+	if v.Low != nil && v.High != nil && v.Low.rat().Cmp(v.High.rat()) > 0 {
+		x.issues = append(x.issues, fhir.Issue{Path: p.Type, Message: "a range must not have a low value above its high value"})
+		return
+	}
+	x.values.Quantities = append(x.values.Quantities, v)
 }
 
 func (x *extractor) quantity(p *Param, o fhir.Object) {
@@ -243,7 +306,7 @@ func (x *extractor) quantity(p *Param, o fhir.Object) {
 
 func (x *extractor) reference(p *Param, s string) {
 	r, ok := parseReference(s, x.base)
-	if !ok || r.Type != "" && len(p.targets) > 0 && !slices.Contains(p.targets, r.Type) {
+	if !ok || r.Type != "" && len(p.Targets) > 0 && !slices.Contains(p.Targets, r.Type) {
 		return
 	}
 	if p.Promoted == PatientColumn && r.Type == "Patient" {

@@ -99,6 +99,11 @@ func (n Number) Float() float64 {
 	return f
 }
 
+func (n Number) rat() *big.Rat {
+	r, _ := new(big.Rat).SetString(n.String())
+	return r
+}
+
 // around returns n ± offset/10 of its last digit, or n ± 10% when offset is 0.
 func (n Number) around(offset int64) (low, high Number) {
 	ten := new(big.Int).Mul(n.digits, big.NewInt(10))
