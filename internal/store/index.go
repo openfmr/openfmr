@@ -105,8 +105,8 @@ func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *i
 			t.tenant, rid, compartment)
 	}
 	for _, x := range v.Tokens {
-		batch.Queue(`INSERT INTO idx_token (tenant_id, rid, param_id, system, code) VALUES ($1, $2, $3, $4, $5)`,
-			t.tenant, rid, param(x.Param), systems[x.System], x.Code)
+		batch.Queue(`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) VALUES ($1, $2, $3, $4, $5, $6)`,
+			t.tenant, rid, param(x.Param), systems[x.System], x.Code, x.Part)
 	}
 	for _, x := range v.Strings {
 		batch.Queue(`INSERT INTO idx_string (tenant_id, rid, param_id, norm, exact) VALUES ($1, $2, $3, $4, $5)`,
@@ -119,14 +119,14 @@ func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *i
 	}
 	for _, x := range v.Quantities {
 		l, h := floats(x)
-		batch.Queue(`INSERT INTO idx_quantity (tenant_id, rid, param_id, system, code, low, high, exact_low, exact_high)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::numeric, $9::text::numeric)`,
-			t.tenant, rid, param(x.Param), systems[x.System], x.Unit, l, h, exact(x.Low, "-Infinity"), exact(x.High, "Infinity"))
+		batch.Queue(`INSERT INTO idx_quantity (tenant_id, rid, param_id, system, code, low, high, exact_low, exact_high, part)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text::numeric, $9::text::numeric, $10)`,
+			t.tenant, rid, param(x.Param), systems[x.System], x.Unit, l, h, exact(x.Low, "-Infinity"), exact(x.High, "Infinity"), x.Part)
 	}
 	for _, x := range v.References {
-		batch.Queue(`INSERT INTO idx_reference (tenant_id, rid, param_id, target_type, target_id, target_url)
-			VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), nullif($6, ''))`,
-			t.tenant, rid, param(x.Param), x.Type, x.ID, x.URL)
+		batch.Queue(`INSERT INTO idx_reference (tenant_id, rid, param_id, target_type, target_id, target_url, part)
+			VALUES ($1, $2, $3, nullif($4, ''), nullif($5, ''), nullif($6, ''), $7)`,
+			t.tenant, rid, param(x.Param), x.Type, x.ID, x.URL, x.Part)
 	}
 	for _, x := range v.URIs {
 		batch.Queue(`INSERT INTO idx_uri (tenant_id, rid, param_id, uri) VALUES ($1, $2, $3, $4)`,

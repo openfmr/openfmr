@@ -62,9 +62,10 @@ func (i Include) Types() []string {
 // Clause is one condition. It matches when any of its values does.
 type Clause struct {
 	Param   *Param
-	Link    *Link // the condition is on linked records; then the fields below are not used
-	Not     bool  // the :not modifier
-	Missing *bool // the :missing modifier
+	Link    *Link      // the condition is on linked records; then the fields below are not used
+	Any     [][]Clause // for a composite: one of these lists must match completely; the same
+	Not     bool       // the :not modifier
+	Missing *bool      // the :missing modifier
 	Values  []Value
 }
 
@@ -168,19 +169,29 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 				}
 				return nil, err
 			}
-			q.Clauses = append(q.Clauses, c)
+			if plain(c) {
+				q.Clauses = append(q.Clauses, c.Any[0]...)
+			} else {
+				q.Clauses = append(q.Clauses, c)
+			}
 		}
 	}
-	if len(q.Clauses)+q.links() > maxClauses {
+	if len(q.Clauses)+q.inner() > maxClauses {
 		return nil, unsupported("search", fmt.Sprintf("at most %d conditions are allowed", maxClauses))
 	}
 	return q, nil
 }
 
-// links counts the conditions on linked records.
-func (q *Query) links() (n int) {
+// plain reports whether a composite means the same as separate conditions, which are faster.
+func plain(c Clause) bool {
+	return len(c.Any) == 1 && !slices.ContainsFunc(c.Any[0], func(c Clause) bool { return c.Param.Element != "" })
+}
+
+// inner counts the conditions on linked records and in composites.
+func (q *Query) inner() (n int) {
 	var count func(c *Clause)
 	count = func(c *Clause) {
+		n += len(c.Any)
 		if c.Link != nil {
 			for i := range c.Link.To {
 				n++
@@ -385,6 +396,9 @@ func (ps parser) clause(resourceType, name, text string) (Clause, error) {
 	if p == nil {
 		return Clause{}, unsupported(name, "is not a search parameter of "+resourceType+" on this server; see /metadata")
 	}
+	if p.Kind == Composite {
+		return ps.composite(p, name, modifier, text)
+	}
 	c := Clause{Param: p}
 	refType := ""
 	switch {
@@ -422,6 +436,32 @@ func (ps parser) clause(resourceType, name, text string) (Clause, error) {
 			return c, bad(name, err.Error())
 		}
 		c.Values = append(c.Values, v)
+	}
+	return c, nil
+}
+
+// composite understands values such as "8480-6$gt140".
+func (ps parser) composite(p *Param, name, modifier, text string) (Clause, error) {
+	c := Clause{Param: p}
+	if modifier != "" {
+		return c, unsupported(name, "this modifier is not supported here")
+	}
+	for _, value := range split(text, ',') {
+		fields := split(value, '$')
+		for _, parts := range p.Parts {
+			if len(fields) != len(parts) {
+				return c, bad(name, fmt.Sprintf("must be %d values with $ between them", len(parts)))
+			}
+			var all []Clause
+			for i, part := range parts {
+				one, err := ps.clause(part.Type, part.Code, fields[i])
+				if err != nil {
+					return c, err
+				}
+				all = append(all, one)
+			}
+			c.Any = append(c.Any, all)
+		}
 	}
 	return c, nil
 }

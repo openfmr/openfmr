@@ -413,6 +413,8 @@ The slowest case is a condition that many linked records meet but that belong to
 
 Parameters that only combine others, such as `combo-code`, are not stored. The search is rewritten using `search_param.expands_to`.
 
+**Composite parameters**, such as `component-code-value-quantity`, store no values of their own either. Where the values are in a repeated element, the rows in the index tables carry its number in `part`, and the search joins them on it. `code-value-quantity` with one value means the same as `code` and `value-quantity` together, so it is searched that way and uses the promoted columns. With several values, every record that has one of the codes is checked before sorting, so common codes are slower: 29,000 pages for 11,000 matching observations, against 135 for a single code.
+
 #### Merging several codings
 
 A code search reads `resource` and `resource_extra_code` **at the same time, both in date order, and stops when the page is full**:

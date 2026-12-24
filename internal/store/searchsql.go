@@ -47,6 +47,11 @@ func (t *Tx) newBuilder(ctx context.Context, q *search.Query) (*builder, error) 
 				patients = append(patients, v.RefID)
 			}
 		}
+		for _, all := range c.Any {
+			for i := range all {
+				collect(&all[i])
+			}
+		}
 		if c.Link != nil {
 			for i := range c.Link.To {
 				collect(&c.Link.To[i].Clause)
@@ -283,6 +288,9 @@ func (b *builder) clause(c *search.Clause, alias string) string {
 	if c.Link != nil {
 		return b.link(c, alias)
 	}
+	if c.Any != nil {
+		return b.composite(c, alias)
+	}
 	if p.Code == "_id" || p.Code == "_lastUpdated" {
 		if alias == "x" {
 			return "EXISTS (SELECT 1 FROM resource r WHERE r.tenant_id = $1 AND r.rid = " + alias + ".rid AND " + b.clause(c, "r") + ")"
@@ -332,6 +340,73 @@ func (b *builder) clause(c *search.Clause, alias string) string {
 		}
 		return b.exists(p, alias, "i.uri = ANY("+b.arg(uris)+")")
 	}
+}
+
+// composite matches resources that meet all the conditions of one list. Conditions on a repeated
+// element, such as a component, must be met by the same one.
+func (b *builder) composite(c *search.Clause, alias string) string {
+	var any, rows []string
+	for _, all := range c.Any {
+		var plain []*search.Clause
+		var from string // the elements that match
+		for i := range all {
+			p := &all[i]
+			if p.Param.Element == "" {
+				plain = append(plain, p)
+				continue
+			}
+			set := "(SELECT i.rid, i.part FROM " + indexTables[p.Param.Kind] + " i WHERE i.tenant_id = $1 AND " + b.param(p.Param) + " AND " + b.values(p) + ")"
+			if from == "" {
+				from = set + " e"
+			} else {
+				n := fmt.Sprintf("e%d", i)
+				from += " JOIN " + set + " " + n + " ON " + n + ".rid = e.rid AND " + n + ".part = e.part"
+			}
+		}
+		and := func(alias string) (where string) {
+			for _, p := range plain {
+				where += " AND " + b.clause(p, alias)
+			}
+			return where
+		}
+		switch {
+		case b.each && from == "":
+			any = append(any, "(true"+and(alias)+")")
+		case b.each:
+			any = append(any, "(EXISTS (SELECT 1 FROM "+from+" WHERE e.rid = "+alias+".rid)"+and(alias)+")")
+		case from != "":
+			rows = append(rows, "SELECT e.rid FROM "+from+" WHERE true"+and("e"))
+		case leads(plain[0]):
+			main, extra, ok := b.lead(plain[0].Values[0], "r", "x")
+			if !ok {
+				continue
+			}
+			plain = plain[1:]
+			typ := b.typeArg(c.Param.Type)
+			rows = append(rows, "SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = "+typ+main+and("r"),
+				"SELECT x.rid FROM resource_extra_code x WHERE x.tenant_id = $1 AND x.res_type = "+typ+extra+and("x"))
+		default:
+			rows = append(rows, "SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = "+b.typeArg(c.Param.Type)+" AND NOT r.deleted"+and("r"))
+		}
+	}
+	switch {
+	case len(any) > 0:
+		return "(" + strings.Join(any, " OR ") + ")"
+	case len(rows) > 0:
+		return alias + ".rid IN (" + strings.Join(rows, " UNION ALL ") + ")"
+	}
+	return "false"
+}
+
+// values returns the condition on a row, named i, of the index table for a parameter.
+func (b *builder) values(c *search.Clause) string {
+	switch c.Param.Kind {
+	case search.Token:
+		return b.codes(c.Values, "i.code", "i.system")
+	case search.Reference:
+		return b.references(c.Values)
+	}
+	return b.quantities(c.Values)
 }
 
 func not(yes bool) string {
