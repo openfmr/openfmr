@@ -279,13 +279,18 @@ func (s *Server) explain(r *request, err error) *problem {
 		return &problem{http.StatusBadRequest, code, query.Error(), nil}
 	}
 	s.log.Error("request failed", "request", r.id, "action", r.action.name, "error", err)
+	var connect *pgconn.ConnectError
+	if errors.As(err, &connect) {
+		return errBusy
+	}
 	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) {
+	isPgErr := errors.As(err, &pgErr)
+	if r.action.name == "search" && (isPgErr && pgErr.Code == "57014" || errors.Is(err, context.DeadlineExceeded)) {
+		return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
+	}
+	if isPgErr {
 		switch pgErr.Code {
 		case "57014":
-			if r.action.name == "search" {
-				return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
-			}
 			if r.action.name == "export-start" {
 				return &problem{http.StatusServiceUnavailable, "too-costly", "this export takes too long; ask for fewer types with _type", nil}
 			}
@@ -294,8 +299,7 @@ func (s *Server) explain(r *request, err error) *problem {
 			return errBusy
 		}
 	}
-	var connect *pgconn.ConnectError
-	if errors.As(err, &connect) || errors.Is(err, context.DeadlineExceeded) {
+	if errors.Is(err, context.DeadlineExceeded) {
 		return errBusy
 	}
 	return errInternal
