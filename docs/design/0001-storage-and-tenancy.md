@@ -407,6 +407,10 @@ One column can't hold every value FHIR allows, so these cases need care. Getting
 
 Patient, code and ordinary date values stored in promoted columns are not repeated in the index tables, so chained and `_has` searches must use the promoted columns too. Quantities are stored in both.
 
+**Searching through links** happens in two steps. The server first looks up the linked records, at most 1,001 of them. If there are 1,000 or fewer, it searches with that exact list, so PostgreSQL knows how many there are and picks the right index. If there are more, a match is common, so it reads the results in order and checks the links of each one by index. Leaving all of this to PostgreSQL in one query was tried first: it guessed the order of an 11-table join so badly that a search of 200 records ran out of time.
+
+The slowest case is a condition that many linked records meet but that belong to few results, such as 5,000 tests of one kind that are all about the same patient. Then many records are checked to fill a page. The time grows with the number of records, and the usual limit on search time applies.
+
 Parameters that only combine others, such as `combo-code`, are not stored. The search is rewritten using `search_param.expands_to`.
 
 #### Merging several codings

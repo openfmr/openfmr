@@ -53,32 +53,50 @@ func TestSearchesUseIndexes(t *testing.T) {
 	}
 
 	for _, tt := range []struct {
-		query string
-		pages int
+		query  string
+		pages  int
+		lookup int // to find linked records first
 	}{
-		{"Observation?", 80},
-		{"Observation?_sort=date", 80},
-		{"Observation?_sort=-_lastUpdated", 80},
-		{"Observation?patient=p7", 80},
-		{"Observation?patient=p7,p8", 100},
-		{"Observation?code=http://a|c1", 80},
-		{"Observation?code=c1", 80},
-		{"Observation?code=local-c1", 200},
-		{"Observation?code=c1,c2,local-c3", 200},
-		{"Observation?patient=p7&code=c1", 80},
-		{"Observation?patient=p7&_sort=date", 80},
-		{"Observation?patient=p7&date=ge2021", 80},
-		{"Observation?code=c1&date=ge2021-03&date=lt2021-04", 150},
-		{"Observation?code=c1&date=2020-02-03", 80},
-		{"Observation?date=2022-02-03", 80},
-		{"Observation?code=c1&value-quantity=gt500", 400},
-		{"Observation?code=c1&status=final", 300},
-		{"Observation?code=nothing", 80},
-		{"Observation?_id=o55", 80},
-		{"Patient?", 80},
-		{"Patient?name=abc", 80},
-		{"Patient?identifier=http://a|mrnp77", 80},
-		{"Patient?_id=p5", 80},
+		{"Observation?", 80, 0},
+		{"Observation?_sort=date", 80, 0},
+		{"Observation?_sort=-_lastUpdated", 80, 3000},
+		{"Observation?patient=p7", 80, 0},
+		{"Observation?patient=p7,p8", 100, 0},
+		{"Observation?code=http://a|c1", 80, 0},
+		{"Observation?code=c1", 80, 0},
+		{"Observation?code=local-c1", 200, 0},
+		{"Observation?code=c1,c2,local-c3", 200, 0},
+		{"Observation?patient=p7&code=c1", 80, 0},
+		{"Observation?patient=p7&_sort=date", 80, 0},
+		{"Observation?patient=p7&date=ge2021", 80, 0},
+		{"Observation?code=c1&date=ge2021-03&date=lt2021-04", 150, 0},
+		{"Observation?code=c1&date=2020-02-03", 80, 0},
+		{"Observation?date=2022-02-03", 80, 0},
+		{"Observation?code=c1&value-quantity=gt500", 400, 0},
+		{"Observation?code=c1&status=final", 300, 500},
+		{"Observation?code=nothing", 80, 0},
+		{"Observation?_id=o55", 80, 0},
+		{"Patient?", 80, 0},
+		{"Patient?name=abc", 80, 0},
+		{"Patient?identifier=http://a|mrnp77", 80, 0},
+		{"Patient?_id=p5", 80, 0},
+
+		// Linked records. The first group are few enough to look up first.
+		{"Observation?patient.name=abc", 100, 100},
+		{"Observation?patient.identifier=mrnp77", 100, 100},
+		{"Observation?patient.identifier=mrnp77&code=c1", 100, 100},
+		{"Observation?encounter._id=e5", 150, 100},
+		{"Observation?patient.name=a&code=c1", 800, 300},
+		{"Patient?_has:Observation:patient:code=nothing", 80, 100},
+		{"Patient?_has:Observation:patient:_id=o55", 80, 100},
+		{"Encounter?_has:Observation:encounter:_id=o55", 100, 100},
+		// In these, too many linked records match.
+		{"Observation?patient.name:missing=false", 400, 200},
+		{"Observation?encounter._lastUpdated=ge2020", 500, 3000},
+		{"Patient?_has:Observation:patient:code=c1", 1500, 600},
+		{"Patient?_has:Observation:patient:status=final", 500, 500},
+		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 500},
+		{"Encounter?_has:Observation:encounter:patient.name:missing=false&_sort=-_lastUpdated", 1500, 14000},
 	} {
 		typ, query, _ := strings.Cut(tt.query, "?")
 		form, err := url.ParseQuery(query)
@@ -95,11 +113,42 @@ func TestSearchesUseIndexes(t *testing.T) {
 				return err
 			}
 			sql, _ := b.selectRows(segment{limit: 21})
+			lookup := 0
 			pages, out, err := explain(ctx, tx, sql, b.args)
 			if err != nil {
 				return err
 			}
+			// Looking up the linked records counts too.
+			var add func(c *search.Clause) error
+			add = func(c *search.Clause) error {
+				if c.Link == nil {
+					return nil
+				}
+				for i := range c.Link.To {
+					to := &c.Link.To[i]
+					if sql, args := b.findSQL(to); sql != "" {
+						n, _, err := explain(ctx, tx, sql, args)
+						if err != nil {
+							return err
+						}
+						t.Logf("%4d pages  to look up %s", n, to.Type)
+						lookup += n
+					}
+					if err := add(&to.Clause); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			for i := range q.Clauses {
+				if err := add(&q.Clauses[i]); err != nil {
+					return err
+				}
+			}
 			t.Logf("%4d pages  %s", pages, tt.query)
+			if lookup > tt.lookup {
+				t.Errorf("%s: looking up linked records read %d pages", tt.query, lookup)
+			}
 			if pages > tt.pages {
 				t.Errorf("%s read %d pages, want at most %d\n%s\n%s", tt.query, pages, tt.pages, sql, out)
 			}

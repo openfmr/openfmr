@@ -244,20 +244,32 @@ func (s *valueSet) has(system, code string) bool { return slices.Contains(s.code
 
 // SingleValue reports whether a simple path such as "Encounter.period" exists and can have only one value.
 func SingleValue(path string) bool {
+	typ, repeats := follow(path)
+	return typ != "" && !repeats
+}
+
+// TypeOf returns the data type at the end of a simple path, or "" if there is no such path.
+func TypeOf(path string) string {
+	typ, _ := follow(path)
+	return typ
+}
+
+func follow(path string) (typ string, repeats bool) {
 	typ, rest, _ := strings.Cut(path, ".")
 	for _, name := range strings.Split(rest, ".") {
 		d := definitions[typ]
 		if d == nil {
-			return false
+			return "", false
 		}
 		if names := d.choices[name]; len(names) > 0 {
 			name = names[0]
 		}
 		e := d.elements[name]
-		if e == nil || e.repeats {
-			return false
+		if e == nil {
+			return "", false
 		}
 		typ = e.typ
+		repeats = repeats || e.repeats
 	}
-	return true
+	return typ, repeats
 }

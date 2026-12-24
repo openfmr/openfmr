@@ -20,9 +20,13 @@ import (
 type builder struct {
 	tx       *Tx
 	q        *search.Query
-	args     []any // $1 is the tenant and $2 the resource type
+	args     []any  // $1 is the tenant and $2 the resource type
+	typ      string // the resource type in $2
 	systems  map[string]int
 	patients map[string]int64
+	linked   map[*search.Clause][]matches // for conditions on linked records
+	links    int                          // the number of names used for linked records
+	each     bool                         // the conditions are for one known record, not to find records
 
 	driver    *search.Clause   // the condition on the promoted code that leads the search, if any
 	rest      []*search.Clause // the other conditions
@@ -31,11 +35,10 @@ type builder struct {
 }
 
 func (t *Tx) newBuilder(ctx context.Context, q *search.Query) (*builder, error) {
-	b := &builder{tx: t, q: q, args: []any{t.tenant, q.Type}}
+	b := &builder{tx: t, q: q, typ: q.Type, args: []any{t.tenant, q.Type}, linked: map[*search.Clause][]matches{}}
 	var systems, patients []string
-	onePatient := false
-	for i := range q.Clauses {
-		c := &q.Clauses[i]
+	var collect func(c *search.Clause)
+	collect = func(c *search.Clause) {
 		for _, v := range c.Values {
 			if v.System != nil {
 				systems = append(systems, *v.System)
@@ -44,6 +47,16 @@ func (t *Tx) newBuilder(ctx context.Context, q *search.Query) (*builder, error) 
 				patients = append(patients, v.RefID)
 			}
 		}
+		if c.Link != nil {
+			for i := range c.Link.To {
+				collect(&c.Link.To[i].Clause)
+			}
+		}
+	}
+	onePatient := false
+	for i := range q.Clauses {
+		c := &q.Clauses[i]
+		collect(c)
 		if c.Missing == nil && c.Param.Promoted == search.PatientColumn && len(c.Values) == 1 && c.Values[0].RefType == "Patient" {
 			onePatient = true
 		}
@@ -53,9 +66,7 @@ func (t *Tx) newBuilder(ctx context.Context, q *search.Query) (*builder, error) 
 				b.latest = &at
 			}
 		}
-		leads := c.Param.Promoted == search.CodeColumn && !c.Not && c.Missing == nil &&
-			!slices.ContainsFunc(c.Values, func(v search.Value) bool { return v.Code == "" })
-		if b.driver == nil && leads && q.ByDate {
+		if b.driver == nil && leads(c) && q.ByDate {
 			b.driver = c
 		} else {
 			b.rest = append(b.rest, c)
@@ -68,8 +79,21 @@ func (t *Tx) newBuilder(ctx context.Context, q *search.Query) (*builder, error) 
 	if b.systems, err = t.findSystems(ctx, systems); err != nil {
 		return nil, err
 	}
-	b.patients, err = t.patientRows(ctx, patients)
-	return b, err
+	if b.patients, err = t.patientRows(ctx, patients); err != nil {
+		return nil, err
+	}
+	for i := range q.Clauses {
+		if err := b.resolve(ctx, &q.Clauses[i]); err != nil {
+			return nil, err
+		}
+	}
+	return b, nil
+}
+
+// leads reports whether a condition can be answered from the indexes on the promoted code.
+func leads(c *search.Clause) bool {
+	return c.Param.Promoted == search.CodeColumn && !c.Not && c.Missing == nil &&
+		!slices.ContainsFunc(c.Values, func(v search.Value) bool { return v.Code == "" })
 }
 
 // latest returns the end of the period in which every match must have started.
@@ -174,18 +198,9 @@ func (b *builder) selectRows(s segment) (sql string, repeats bool) {
 		add("r", "resource", " AND NOT r.deleted")
 	} else {
 		for _, v := range b.driver.Values {
-			id, ok := b.system(v)
+			main, extra, ok := b.lead(v, "r", "x")
 			if !ok {
 				continue
-			}
-			code := b.arg(v.Code)
-			main, extra := " AND NOT r.deleted AND r.s_code = "+code, " AND x.code = "+code
-			if v.System == nil {
-				extra += " AND NOT x.repeated"
-			} else {
-				system := b.arg(id)
-				main += " AND r.s_system = " + system
-				extra += " AND x.system = " + system
 			}
 			add("r", "resource", main)
 			add("x", "resource_extra_code", extra)
@@ -202,6 +217,30 @@ func (b *builder) selectRows(s segment) (sql string, repeats bool) {
 		sql += " LIMIT " + limit
 	}
 	return sql, repeats
+}
+
+// lead returns the conditions on the two tables that hold promoted codes, which are named r and x.
+// It is false when nothing can match.
+func (b *builder) lead(v search.Value, r, x string) (main, extra string, ok bool) {
+	id, ok := b.system(v)
+	if !ok {
+		return "", "", false
+	}
+	code := b.arg(v.Code)
+	main, extra = " AND NOT "+r+".deleted AND "+r+".s_code = "+code, " AND "+x+".code = "+code
+	if v.System == nil {
+		return main, extra + " AND NOT " + x + ".repeated", true
+	}
+	system := b.arg(id)
+	return main + " AND " + r + ".s_system = " + system, extra + " AND " + x + ".system = " + system, true
+}
+
+// typeArg returns the argument that holds a resource type.
+func (b *builder) typeArg(typ string) string {
+	if typ == b.typ {
+		return "$2"
+	}
+	return b.arg(typ)
 }
 
 // within limits a branch to a segment.
@@ -237,22 +276,25 @@ func (b *builder) count() string {
 	return "SELECT count(*) FROM resource r WHERE r.tenant_id = $1 AND r.res_type = $2 AND NOT r.deleted" + where
 }
 
-// clause returns one condition. alias is "r" for the resource table, or "x" for
-// resource_extra_code, which repeats the promoted columns.
+// clause returns one condition. alias is "x" for resource_extra_code, which repeats the
+// promoted columns, and otherwise a name for the resource table.
 func (b *builder) clause(c *search.Clause, alias string) string {
 	p := c.Param
+	if c.Link != nil {
+		return b.link(c, alias)
+	}
 	if p.Code == "_id" || p.Code == "_lastUpdated" {
-		if alias != "r" {
+		if alias == "x" {
 			return "EXISTS (SELECT 1 FROM resource r WHERE r.tenant_id = $1 AND r.rid = " + alias + ".rid AND " + b.clause(c, "r") + ")"
 		}
 		if p.Code == "_lastUpdated" {
-			return b.dates(c.Values, "r.last_updated", "r.last_updated")
+			return b.dates(c.Values, alias+".last_updated", alias+".last_updated")
 		}
 		var ids []string
 		for _, v := range c.Values {
 			ids = append(ids, v.Code)
 		}
-		return not(c.Not) + "r.id = ANY(" + b.arg(ids) + ")"
+		return not(c.Not) + alias + ".id = ANY(" + b.arg(ids) + ")"
 	}
 	if c.Missing != nil {
 		return not(*c.Missing) + b.present(p, alias)
@@ -360,8 +402,10 @@ func (b *builder) patient(c *search.Clause, alias string) string {
 		}
 	}
 	switch {
+	case len(others) > 0 && b.each:
+		return "(" + alias + ".s_patient = ANY(" + b.arg(rids) + ") OR " + b.exists(c.Param, alias, b.references(others)) + ")"
 	case len(others) > 0:
-		return alias + ".rid IN (SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = $2 AND r.s_patient = ANY(" + b.arg(rids) + ")" +
+		return alias + ".rid IN (SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = " + b.typeArg(c.Param.Type) + " AND r.s_patient = ANY(" + b.arg(rids) + ")" +
 			" UNION ALL SELECT i.rid FROM idx_reference i WHERE i.tenant_id = $1 AND " + b.param(c.Param) + " AND " + b.references(others) + ")"
 	case len(rids) == 0:
 		return "false"
@@ -375,8 +419,18 @@ func (b *builder) tokens(p *search.Param, alias string, values []search.Value) s
 	if p.Promoted != search.CodeColumn && !slices.Contains(p.Expands, "code") {
 		return b.exists(p, alias, b.codes(values, "i.code", "i.system"))
 	}
-	sql := alias + ".rid IN (SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = $2 AND " + b.codes(values, "r.s_code", "r.s_system") +
-		" UNION ALL SELECT x.rid FROM resource_extra_code x WHERE x.tenant_id = $1 AND x.res_type = $2 AND " + b.codes(values, "x.code", "x.system")
+	if b.each {
+		// COALESCE because "NOT unknown" would leave out a record that has no code.
+		sql := "(COALESCE(" + b.codes(values, alias+".s_code", alias+".s_system") + ", false) OR EXISTS (SELECT 1 FROM resource_extra_code x WHERE x.tenant_id = $1 AND x.rid = " +
+			alias + ".rid AND " + b.codes(values, "x.code", "x.system") + ")"
+		if len(p.Expands) > 0 {
+			sql += " OR " + b.exists(p, alias, b.codes(values, "i.code", "i.system"))
+		}
+		return sql + ")"
+	}
+	typ := b.typeArg(p.Type)
+	sql := alias + ".rid IN (SELECT r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = " + typ + " AND " + b.codes(values, "r.s_code", "r.s_system") +
+		" UNION ALL SELECT x.rid FROM resource_extra_code x WHERE x.tenant_id = $1 AND x.res_type = " + typ + " AND " + b.codes(values, "x.code", "x.system")
 	if len(p.Expands) > 0 {
 		sql += " UNION ALL SELECT i.rid FROM idx_token i WHERE i.tenant_id = $1 AND " + b.param(p) + " AND " + b.codes(values, "i.code", "i.system")
 	}

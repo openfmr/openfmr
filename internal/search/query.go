@@ -20,6 +20,8 @@ const (
 	maxClauses   = 30
 	maxValues    = 100
 	maxIncludes  = 10
+	maxLinks     = 3  // links to follow, one after the other
+	maxTargets   = 10 // types to follow one link to
 )
 
 // Query is a search request that has been checked and understood.
@@ -60,9 +62,42 @@ func (i Include) Types() []string {
 // Clause is one condition. It matches when any of its values does.
 type Clause struct {
 	Param   *Param
+	Link    *Link // the condition is on linked records; then the fields below are not used
 	Not     bool  // the :not modifier
 	Missing *bool // the :missing modifier
 	Values  []Value
+}
+
+// Link is a condition on the records on the other side of the reference in Clause.Param.
+type Link struct {
+	From string   // the type that Clause is a condition on
+	Back bool     // the other records refer to this one, instead of this one to them
+	To   []Linked // one of these must match
+}
+
+// Linked is a condition on linked records of one type.
+type Linked struct {
+	Type   string
+	Clause Clause
+}
+
+// LinkedTypes returns every type of record that the conditions look at through a link.
+func (q *Query) LinkedTypes() []string {
+	var types []string
+	var add func(c *Clause)
+	add = func(c *Clause) {
+		if c.Link != nil {
+			for i := range c.Link.To {
+				types = append(types, c.Link.To[i].Type)
+				add(&c.Link.To[i].Clause)
+			}
+		}
+	}
+	for i := range q.Clauses {
+		add(&q.Clauses[i])
+	}
+	slices.Sort(types)
+	return slices.Compact(types)
 }
 
 // Value is one value to look for. Which fields are set depends on the kind of parameter.
@@ -125,17 +160,38 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 			continue
 		}
 		for _, value := range values {
-			c, err := parseClause(resourceType, name, value, base, zone, now)
+			c, err := parser{base, zone, now}.condition(resourceType, name, value, 0)
 			if err != nil {
+				var e *Error
+				if errors.As(err, &e) {
+					e.Param = name // not only the part after a link
+				}
 				return nil, err
 			}
 			q.Clauses = append(q.Clauses, c)
 		}
 	}
-	if len(q.Clauses) > maxClauses {
+	if len(q.Clauses)+q.links() > maxClauses {
 		return nil, unsupported("search", fmt.Sprintf("at most %d conditions are allowed", maxClauses))
 	}
 	return q, nil
+}
+
+// links counts the conditions on linked records.
+func (q *Query) links() (n int) {
+	var count func(c *Clause)
+	count = func(c *Clause) {
+		if c.Link != nil {
+			for i := range c.Link.To {
+				n++
+				count(&c.Link.To[i].Clause)
+			}
+		}
+	}
+	for i := range q.Clauses {
+		count(&q.Clauses[i])
+	}
+	return n
 }
 
 // control handles the parameters that change the answer rather than select records.
@@ -216,24 +272,106 @@ func (q *Query) include(name, value string) (Include, error) {
 	if i.Param == nil || i.Param.Kind != Reference {
 		return i, unsupported(name, "there is no such link on this server; see /metadata")
 	}
+	if !i.Param.Links {
+		return i, unsupported(name, notLinks)
+	}
 	if len(parts) == 3 {
 		i.Target = parts[2]
 	}
-	possible := func(typ string) bool {
-		return fhir.IsType(typ) && (len(i.Param.Targets) == 0 || slices.Contains(i.Param.Targets, typ))
-	}
 	switch {
-	case i.Back && (!possible(q.Type) || i.Target != "" && i.Target != q.Type):
+	case i.Back && (!i.Param.leadsTo(q.Type) || i.Target != "" && i.Target != q.Type):
 		return i, bad(name, "this link does not lead to "+q.Type)
 	case !i.Back && i.Param.Type != q.Type:
 		return i, bad(name, "must be a link from "+q.Type)
-	case !i.Back && i.Target != "" && !possible(i.Target):
+	case !i.Back && i.Target != "" && !i.Param.leadsTo(i.Target):
 		return i, bad(name, "this link does not lead to that type")
 	}
 	return i, nil
 }
 
-func parseClause(resourceType, name, text, base string, zone *time.Location, now time.Time) (Clause, error) {
+const notLinks = "this parameter holds a web address, which can't be followed to a record"
+
+// leadsTo reports whether a reference can point to a type.
+func (p *Param) leadsTo(typ string) bool {
+	return fhir.IsType(typ) && (len(p.Targets) == 0 || slices.Contains(p.Targets, typ))
+}
+
+// parser holds what is needed to understand values.
+type parser struct {
+	base string
+	zone *time.Location
+	now  time.Time
+}
+
+// condition understands one parameter and its text. links is the number of links followed already.
+//
+//	birthdate                      a parameter of this type
+//	patient.birthdate              one of the record that this one refers to
+//	subject:Patient.birthdate      the same, when it could be of several types
+//	_has:Observation:patient:code  one of a record that refers to this one
+func (ps parser) condition(resourceType, name, text string, links int) (Clause, error) {
+	rest, back := strings.CutPrefix(name, "_has:")
+	first, next, forward := strings.Cut(name, ".")
+	if !back && !forward {
+		return ps.clause(resourceType, name, text)
+	}
+	if links == maxLinks {
+		return Clause{}, unsupported(name, fmt.Sprintf("at most %d links can be followed", maxLinks))
+	}
+	c := Clause{Link: &Link{From: resourceType, Back: back}}
+	var types []string
+	if back {
+		parts := strings.SplitN(rest, ":", 3)
+		if len(parts) != 3 {
+			return c, bad(name, "must be like _has:Observation:patient:code")
+		}
+		c.Param, next = Find(parts[0], parts[1]), parts[2]
+		types = parts[:1]
+	} else {
+		code, target, _ := strings.Cut(first, ":")
+		c.Param = Find(resourceType, code)
+		if target != "" {
+			types = []string{target}
+		} else if c.Param != nil {
+			types = c.Param.Targets
+		}
+	}
+	switch {
+	case c.Param == nil || c.Param.Kind != Reference:
+		return c, unsupported(name, "there is no such link on this server; see /metadata")
+	case !c.Param.Links:
+		return c, unsupported(name, notLinks)
+	case back && !c.Param.leadsTo(resourceType):
+		return c, bad(name, "this link does not lead to "+resourceType)
+	case !back && len(types) == 1 && !c.Param.leadsTo(types[0]):
+		return c, bad(name, "this link does not lead to "+types[0])
+	}
+	// Only some of the types may have the parameter. The others can't match.
+	var failed error
+	for _, typ := range types {
+		if !fhir.IsType(typ) {
+			continue
+		}
+		inner, err := ps.condition(typ, next, text, links+1)
+		var e *Error
+		if errors.As(err, &e) && e.Unsupported {
+			failed = err
+			continue
+		} else if err != nil {
+			return c, err
+		}
+		c.Link.To = append(c.Link.To, Linked{typ, inner})
+	}
+	if len(c.Link.To) == 0 && failed != nil {
+		return c, failed
+	}
+	if len(c.Link.To) == 0 || len(c.Link.To) > maxTargets {
+		return c, unsupported(name, "can lead to many types; name one, such as "+first+":Patient."+next)
+	}
+	return c, nil
+}
+
+func (ps parser) clause(resourceType, name, text string) (Clause, error) {
 	code, modifier, _ := strings.Cut(name, ":")
 	var p *Param
 	switch code {
@@ -245,9 +383,6 @@ func parseClause(resourceType, name, text, base string, zone *time.Location, now
 		p = Find(resourceType, code)
 	}
 	if p == nil {
-		if strings.Contains(name, ".") || code == "_has" {
-			return Clause{}, unsupported(name, "searching through a linked record is not built yet")
-		}
 		return Clause{}, unsupported(name, "is not a search parameter of "+resourceType+" on this server; see /metadata")
 	}
 	c := Clause{Param: p}
@@ -278,7 +413,7 @@ func parseClause(resourceType, name, text, base string, zone *time.Location, now
 		if part == "" {
 			return c, bad(name, "has an empty value")
 		}
-		v, err := parseValue(p, modifier, refType, part, base, zone, now)
+		v, err := parseValue(p, modifier, refType, part, ps.base, ps.zone, ps.now)
 		if err != nil {
 			var e *Error
 			if errors.As(err, &e) {

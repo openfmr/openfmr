@@ -34,7 +34,7 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 `GET /clinic/fhir/Observation?patient=123&code=http://loinc.org|718-7` starts the same way. Then:
 
 1. `search.Parse` in `internal/search/query.go` turns the text into conditions. Anything it does not know is an error.
-2. `newBuilder` in `internal/store/searchsql.go` turns the conditions into SQL. Values are always sent separately, never written into the SQL.
+2. `newBuilder` in `internal/store/searchsql.go` turns the conditions into SQL. Values are always sent separately, never written into the SQL. Conditions on linked records are in `searchlink.go`, which looks those records up first.
 3. `page` in `internal/store/search.go` reads one page, plus one record to see whether there is another page.
 4. The audit record names every patient on the page.
 
