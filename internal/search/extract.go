@@ -2,6 +2,7 @@ package search
 
 import (
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -29,7 +30,13 @@ type Values struct {
 }
 
 // TokenValue is a code, with the system that defines it if there is one.
-type TokenValue struct{ Param, System, Code string }
+//
+// Part, here and below, is the number of the repeated element it came from, counted from 1.
+// It is 0 when no composite parameter needs it.
+type TokenValue struct {
+	Param, System, Code string
+	Part                int
+}
 
 // StringValue is text, prepared for matching and as it was written.
 type StringValue struct{ Param, Norm, Exact string }
@@ -44,10 +51,14 @@ type DateValue struct {
 type QuantityValue struct {
 	Param, System, Unit string
 	Low, High           *Number // nil means no limit
+	Part                int
 }
 
 // ReferenceValue points to a resource: Type and ID on this server, or URL elsewhere.
-type ReferenceValue struct{ Param, Type, ID, URL string }
+type ReferenceValue struct {
+	Param, Type, ID, URL string
+	Part                 int
+}
 
 // URIValue is a web address or other URI.
 type URIValue struct{ Param, URI string }
@@ -61,20 +72,28 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 	x := &extractor{base: base, zone: zone, values: &Values{}}
 	v := x.values
 	for _, p := range Params(resourceType) {
-		if p.Expands != nil {
+		if p.Expands != nil || p.Kind == Composite {
 			continue
 		}
 		if p.deceased {
 			x.deceased(p, o)
 			continue
 		}
-		found, err := p.expression.Find(resourceType, o)
-		if err != nil {
-			return nil, []fhir.Issue{{Path: resourceType, Message: err.Error()}}
+		var found []fhir.Item
+		for i, o := range elements(o, p.Element) {
+			items, err := p.expression.Find(resourceType, o)
+			if err != nil {
+				return nil, []fhir.Issue{{Path: resourceType, Message: err.Error()}}
+			}
+			if p.Element != "" {
+				x.part = i + 1
+			}
+			for _, it := range items {
+				x.value(p, it)
+			}
+			found = append(found, items...)
 		}
-		for _, it := range found {
-			x.value(p, it)
-		}
+		x.part = 0
 		if slices.Contains(compartment[resourceType], p) {
 			for _, it := range found {
 				ref, _ := it.Value.(fhir.Object)
@@ -93,7 +112,24 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 	return v, x.issues
 }
 
+// elements returns the resource once for each item in a list, with only that item in the list.
+// Without a name it returns the resource as it is.
+func elements(o fhir.Object, name string) []fhir.Object {
+	if name == "" {
+		return []fhir.Object{o}
+	}
+	list, _ := o[name].([]any)
+	var all []fhir.Object
+	for _, item := range list {
+		one := maps.Clone(o)
+		one[name] = []any{item}
+		all = append(all, one)
+	}
+	return all
+}
+
 type extractor struct {
+	part   int // see TokenValue
 	base   string
 	zone   *time.Location
 	values *Values
@@ -155,7 +191,7 @@ func (x *extractor) token(p *Param, t fhir.Item) {
 		if code == "" || !x.fits(p, code) || !x.fits(p, system) {
 			return
 		}
-		v := TokenValue{p.Code, system, code}
+		v := TokenValue{p.Code, system, code, x.part}
 		if p.Promoted == CodeColumn {
 			x.values.Codes = append(x.values.Codes, v)
 		} else {
@@ -184,7 +220,7 @@ func (x *extractor) token(p *Param, t fhir.Item) {
 // deceased is true when there is a date of death, and false when nothing is said.
 func (x *extractor) deceased(p *Param, o fhir.Object) {
 	_, hasDate := o["deceasedDateTime"]
-	x.values.Tokens = append(x.values.Tokens, TokenValue{p.Code, "", fmt.Sprint(hasDate || o["deceasedBoolean"] == true)})
+	x.values.Tokens = append(x.values.Tokens, TokenValue{Param: p.Code, Code: fmt.Sprint(hasDate || o["deceasedBoolean"] == true)})
 }
 
 func (x *extractor) text(p *Param, v any) {
@@ -254,7 +290,7 @@ func (x *extractor) limits(p *Param, o fhir.Object) {
 	if unit == nil {
 		unit = high
 	}
-	v := QuantityValue{Param: p.Code, System: str(unit["system"]), Unit: str(unit["code"])}
+	v := QuantityValue{Param: p.Code, System: str(unit["system"]), Unit: str(unit["code"]), Part: x.part}
 	if v.Unit == "" {
 		v.System, v.Unit = "", str(unit["unit"])
 	}
@@ -279,7 +315,7 @@ func (x *extractor) quantity(p *Param, o fhir.Object) {
 	if err != nil {
 		return // a quantity without a value
 	}
-	v := QuantityValue{Param: p.Code, System: str(o["system"]), Unit: str(o["code"]), Low: &n, High: &n}
+	v := QuantityValue{Param: p.Code, System: str(o["system"]), Unit: str(o["code"]), Low: &n, High: &n, Part: x.part}
 	switch o["comparator"] {
 	case "<", "<=":
 		v.Low = nil
@@ -313,7 +349,7 @@ func (x *extractor) reference(p *Param, s string) {
 		x.values.Patient = r.ID
 		return
 	}
-	r.Param = p.Code
+	r.Param, r.Part = p.Code, x.part
 	x.values.References = append(x.values.References, r)
 }
 

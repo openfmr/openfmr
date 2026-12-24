@@ -28,6 +28,22 @@ Every record type has the search parameters that FHIR R4 defines for it, except 
 
 Dates, numbers and quantities accept `eq` `ne` `gt` `ge` `lt` `le` `sa` `eb` `ap` before the value. Most parameters also accept `:missing=true` or `false`.
 
+## Two values in one
+
+Some parameters join two or three values with `$`. All of them must be true of the **same part** of a record:
+
+| To find | Search |
+|---|---|
+| Observations with a systolic pressure above 140 | `Observation?component-code-value-quantity=http://loinc.org\|8480-6$gt140` |
+| The same, whether it is the main value or a component | `Observation?combo-code-value-quantity=http://loinc.org\|8480-6$gt140` |
+| Glucose above 11, or HbA1c above 6.5 | `Observation?code-value-quantity=15074-8$gt11,4548-4$gt6.5` |
+| Documents that replace another | `DocumentReference?relationship=DocumentReference/123$replaces` |
+
+- `component-code=8480-6&component-value-quantity=gt140` is not the same. It also finds a systolic pressure of 120 next to a heart rate of 150.
+- `/metadata` lists them with the type `composite`. The values come in the order that FHIR defines.
+- To search for a `$` in a value of these parameters, write `\$`.
+- Modifiers such as `:missing` can't be used with them.
+
 ## Searching through linked records
 
 | To find | Search |
@@ -62,4 +78,4 @@ To get more, follow the link named `next` until there is none. Don't build these
 
 ## Not built yet
 
-Composite parameters (two values in one, such as `code-value-quantity`), `near`, `phonetic`, `_text`, `_content`, `_include=*`, `:text`, sorting by other values, several sort orders, and `_elements`.
+`near`, `phonetic`, `_text`, `_content`, `_include=*`, `:text`, sorting by other values, several sort orders, and `_elements`.
