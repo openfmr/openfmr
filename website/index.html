@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenFMR: open-source FHIR server</title>
+<meta name="description" content="OpenFMR is an open-source FHIR R4 server: one program and PostgreSQL, for any country and any programming language. In early development.">
+<link rel="canonical" href="https://openfmr.org/">
+<meta property="og:title" content="OpenFMR: open-source FHIR server">
+<meta property="og:description" content="One program and PostgreSQL, for any country and any programming language. In early development.">
+<meta property="og:url" content="https://openfmr.org/">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css?v=2">
+</head>
+<body>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="#try">Try it</a>
+<a href="#today">What it does</a>
+<a href="https://github.com/openfmr/openfmr/tree/main/docs/guide">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<main>
+<header class="band hero">
+<div>
+<h1>A health record server that anyone can run</h1>
+<p>OpenFMR stores and finds health records in FHIR R4, the open standard. It is one program and a PostgreSQL database, for any country and any programming language.</p>
+<div class="actions"><a class="main" href="#try">Try it on your computer</a><a class="other" href="https://github.com/openfmr/openfmr">See the code</a></div>
+<p class="early">Early development. Do not use it with real patient data yet.</p>
+</div>
+<svg viewBox="0 0 600 580" role="img" aria-label="Eight kinds of health record, such as Encounter and Observation, each linked to one Patient">
+<g stroke="#2a8f86" stroke-width="2.5"><path d="M450 140L300 78"/><path d="M512 290L300 78"/><path d="M450 440L300 78"/><path d="M450 440L512 290"/><path d="M88 290L300 78"/><path d="M150 140L300 78"/><path d="M150 140L450 140"/><path d="M300 502L300 78"/><path d="M88 290L512 290"/></g>
+<g stroke="#9fd8cf" stroke-width="5"><path d="M300 78L300 290"/><path d="M450 140L300 290"/><path d="M512 290L300 290"/><path d="M450 440L300 290"/><path d="M300 502L300 290"/><path d="M150 440L300 290"/><path d="M88 290L300 290"/><path d="M150 140L300 290"/></g>
+<rect x="240" y="56" width="120" height="44" rx="22" fill="#fff"/><text x="300" y="84" text-anchor="middle" fill="#0a3d45">Encounter</text>
+<rect x="380" y="118" width="140" height="44" rx="22" fill="#fff"/><text x="450" y="146" text-anchor="middle" fill="#0a3d45">Observation</text>
+<rect x="452" y="268" width="120" height="44" rx="22" fill="#fff"/><text x="512" y="296" text-anchor="middle" fill="#0a3d45">Condition</text>
+<rect x="390" y="418" width="120" height="44" rx="22" fill="#fff"/><text x="450" y="446" text-anchor="middle" fill="#0a3d45">Procedure</text>
+<rect x="225" y="480" width="149" height="44" rx="22" fill="#fff"/><text x="300" y="508" text-anchor="middle" fill="#0a3d45">Immunization</text>
+<rect x="47" y="418" width="207" height="44" rx="22" fill="#fff"/><text x="150" y="446" text-anchor="middle" fill="#0a3d45">AllergyIntolerance</text>
+<rect x="4" y="268" width="197" height="44" rx="22" fill="#fff"/><text x="103" y="296" text-anchor="middle" fill="#0a3d45">MedicationRequest</text>
+<rect x="56" y="118" width="188" height="44" rx="22" fill="#fff"/><text x="150" y="146" text-anchor="middle" fill="#0a3d45">DiagnosticReport</text>
+<circle cx="300" cy="290" r="66" fill="#b91419"/><text x="300" y="299" text-anchor="middle" fill="#fff" style="font-size:26px;font-weight:800">Patient</text></svg>
+</header>
+
+<section class="band try" id="try">
+<div>
+<h2>Running in a few minutes</h2>
+<p>You need Go 1.26 or newer, and Docker. The <code>dev</code> command starts a database, creates a practice organisation and gives you a login for testing.</p>
+<p>It is plain web requests and JSON, so you can use it from Python, Java, PHP, C# or anything else.</p>
+</div>
+<ol class="steps">
+<li><h3>Start the server</h3>
+<pre tabindex="0">git clone https://github.com/openfmr/openfmr.git
+cd openfmr
+go run ./cmd/openfmr dev</pre></li>
+<li><h3>In another terminal, get a test token</h3>
+<pre tabindex="0">TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token \
+  | sed 's/.*"access_token":"\([^"]*\)".*/\1/')</pre></li>
+<li><h3>Save a patient, then search for them</h3>
+<pre tabindex="0">curl http://127.0.0.1:8080/demo/fhir/Patient \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/fhir+json" \
+  -d '<i>{"resourceType":"Patient","name":[{"family":"Example"}]}</i>'
+
+curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
+  -H "Authorization: Bearer $TOKEN"</pre></li>
+</ol>
+</section>
+
+<section class="band facts" id="today">
+<h2>What it does today</h2>
+<dl class="figures">
+<div><dt>144</dt><dd>of the 146 FHIR R4 record types can be stored, from Patient to Medication</dd></div>
+<div><dt>2,701</dt><dd>of HL7’s 2,911 example files pass our checks. <a href="https://github.com/openfmr/openfmr/blob/main/docs/guide/validation.md">Why the others don’t</a></dd></div>
+<div><dt>1</dt><dd>program to install, plus PostgreSQL 16 or newer</dd></div>
+</dl>
+<div class="can">
+<div><h3>Checks every record</h3><p>Against HL7’s official definitions, before it is saved. A refused record gets a list of what is wrong and where.</p></div>
+<div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="https://github.com/openfmr/openfmr/blob/main/docs/guide/search.md">What you can search for</a></p></div>
+<div><h3>Keeps every version</h3><p>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</p></div>
+<div><h3>Works in every script</h3><p>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</p></div>
+</div>
+</section>
+
+<section class="band">
+<h2>What happens to each request</h2>
+<p class="lead">Protection is on from the first start. There is no setting to turn it off.</p>
+<ol class="path">
+<li><h3>Who is asking?</h3><p>The token must come from a login service that this organisation has registered.</p></li>
+<li><h3>What may they do?</h3><p>The token lists the allowed actions for each record type.</p></li>
+<li><h3>Whose data?</h3><p>Only that organisation’s. PostgreSQL enforces this a second time.</p></li>
+<li><h3>Write it down</h3><p>Who asked, what for, and which patients were shown. If this can’t be saved, nothing is.</p></li>
+<li><h3>Answer</h3><p>Only after everything is safely stored.</p></li>
+</ol>
+</section>
+
+<section class="band not">
+<div>
+<h2>What is not ready</h2>
+<p>We would rather tell you now than have you find out later.</p>
+<p>Before the first release we will publish a speed test against other FHIR servers that anyone can run again. Until then, we make no claims about being faster.</p>
+</div>
+<ul>
+<li>Limiting a person to certain patients. Today, access covers the whole organisation</li>
+<li>Import, export, and backup tools</li>
+<li>Several changes in one request (transactions)</li>
+<li>National profiles, and code systems such as SNOMED CT and LOINC</li>
+<li>Notifications when a record changes</li>
+<li>An admin screen</li>
+</ul>
+</section>
+</main>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="https://github.com/openfmr/openfmr/tree/main/docs/guide">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/blob/main/docs/design/0001-storage-and-tenancy.md">How it is designed</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>
