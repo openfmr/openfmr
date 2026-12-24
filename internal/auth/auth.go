@@ -14,6 +14,7 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 
+	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/store"
 )
 
@@ -26,7 +27,7 @@ var ErrUnavailable = errors.New("login check unavailable")
 
 // Issuers finds which login servers a tenant trusts. [store.Store] provides it.
 type Issuers interface {
-	LookupIssuer(ctx context.Context, slug, issuer string) (tenant store.Tenant, audience string, err error)
+	LookupIssuer(ctx context.Context, slug, issuer string) (store.Tenant, store.Issuer, error)
 }
 
 // Principal is an authenticated caller.
@@ -36,6 +37,9 @@ type Principal struct {
 	Subject  string
 	ClientID string
 	Scopes   []string
+
+	Patient     string // the patient that the token names for patient/ scopes, if it does
+	AllPatients bool   // the login server's users reach every patient, unless the tenant lists some for them
 }
 
 // Authenticator checks tokens. It remembers each login server's signing keys.
@@ -69,7 +73,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, slug, header string) (
 	if err != nil {
 		return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
-	tenant, audience, err := a.issuers.LookupIssuer(ctx, slug, issuer)
+	tenant, trusted, err := a.issuers.LookupIssuer(ctx, slug, issuer)
 	if errors.Is(err, store.ErrNotFound) {
 		return Principal{}, fmt.Errorf("%w: issuer is not registered for this tenant", ErrUnauthenticated)
 	} else if err != nil {
@@ -80,7 +84,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, slug, header string) (
 		return Principal{}, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	// Verify checks the signature, issuer, audience and expiry.
-	verified, err := provider.Verifier(&oidc.Config{ClientID: audience}).Verify(ctx, token)
+	verified, err := provider.Verifier(&oidc.Config{ClientID: trusted.Audience}).Verify(ctx, token)
 	if err != nil {
 		return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
@@ -96,6 +100,15 @@ func (a *Authenticator) Authenticate(ctx context.Context, slug, header string) (
 	if err := verified.Claims(&claims); err != nil {
 		return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
 	}
+	var all map[string]any
+	if err := verified.Claims(&all); err != nil {
+		return Principal{}, fmt.Errorf("%w: %w", ErrUnauthenticated, err)
+	}
+	// Anything but one valid id counts as no patient, and then patient/ scopes allow nothing.
+	patient, _ := all[trusted.PatientClaim].(string)
+	if !fhir.ValidID(patient) {
+		patient = ""
+	}
 	if claims.ClientID == "" {
 		claims.ClientID = claims.Azp
 	}
@@ -105,6 +118,9 @@ func (a *Authenticator) Authenticate(ctx context.Context, slug, header string) (
 		Subject:  verified.Subject,
 		ClientID: claims.ClientID,
 		Scopes:   append(claims.Scope, claims.Scp...),
+
+		Patient:     patient,
+		AllPatients: trusted.AllPatients,
 	}, nil
 }
 

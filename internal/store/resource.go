@@ -47,6 +47,12 @@ type Document struct {
 // It adds the id and version to d.Object.
 func (t *Tx) Create(ctx context.Context, resourceType string, d Document) (Record, error) {
 	r := Record{Type: resourceType, ID: newID(), Version: 1, LastUpdated: now(), Method: "POST"}
+	if err := t.mayWrite(resourceType); err != nil {
+		return r, err
+	}
+	if resourceType == "Patient" && !t.access.all {
+		return r, ErrNotAllowed // a new patient is nobody the caller may reach
+	}
 	created, err := t.insert(ctx, &r, d)
 	if err == nil && !created {
 		err = errors.New("store: new id is already in use")
@@ -56,11 +62,17 @@ func (t *Tx) Create(ctx context.Context, resourceType string, d Document) (Recor
 
 // Update saves a new version of a resource, or creates it if the id is unused.
 // With ifMatch, it only succeeds when that is still the current version.
+//
+// A caller who is limited to some patients can't choose the id of a new record. Otherwise the
+// answer would show which ids are in use by records that they can't see.
 func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, ifMatch *int64) (r Record, created bool, err error) {
 	r = Record{Type: resourceType, ID: id, Method: "PUT"}
+	if err := t.mayWrite(resourceType); err != nil {
+		return r, false, err
+	}
 	for range 3 {
 		h, err := t.lock(ctx, resourceType, id)
-		if errors.Is(err, ErrNotFound) {
+		if errors.Is(err, ErrNotFound) && t.access.all {
 			if ifMatch != nil {
 				return r, false, ErrVersionConflict
 			}
@@ -84,6 +96,10 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, if
 		if err != nil {
 			return r, false, err
 		}
+		patients := x.compartment(resourceType, h.rid)
+		if err := t.maySave(patients); err != nil {
+			return r, false, err
+		}
 		_, err = t.tx.Exec(ctx, `
 			UPDATE resource SET version_id = $11, last_updated = $12, deleted = false, content = $13, `+setColumns+`
 			WHERE tenant_id = $1 AND rid = $2`,
@@ -97,7 +113,7 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, if
 		if err := t.saveIndex(ctx, h.rid, resourceType, x); err != nil {
 			return r, false, err
 		}
-		return r, h.deleted, t.addVersion(ctx, h.rid, r)
+		return r, h.deleted, t.addVersion(ctx, h.rid, r, patients)
 	}
 	return r, false, ErrVersionConflict
 }
@@ -106,6 +122,9 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, if
 // Deleting it again changes nothing and returns the existing deletion.
 func (t *Tx) Delete(ctx context.Context, resourceType, id string, ifMatch *int64) (Record, error) {
 	r := Record{Type: resourceType, ID: id, Method: "DELETE"}
+	if err := t.mayWrite(resourceType); err != nil {
+		return r, err
+	}
 	h, err := t.lock(ctx, resourceType, id)
 	if err != nil {
 		return r, err
@@ -118,6 +137,12 @@ func (t *Tx) Delete(ctx context.Context, resourceType, id string, ifMatch *int64
 		return r, nil
 	}
 	r.Version, r.LastUpdated = h.next()
+	var patients []int64
+	err = t.tx.QueryRow(ctx, `SELECT ARRAY(SELECT patient_rid FROM resource_compartment WHERE tenant_id = $1 AND rid = $2)`,
+		t.tenant, h.rid).Scan(&patients)
+	if err != nil {
+		return r, err
+	}
 	_, err = t.tx.Exec(ctx, `
 		UPDATE resource SET version_id = $11, last_updated = $12, deleted = true, content = NULL, `+setColumns+`
 		WHERE tenant_id = $1 AND rid = $2`,
@@ -128,18 +153,19 @@ func (t *Tx) Delete(ctx context.Context, resourceType, id string, ifMatch *int64
 	if err := t.clearIndex(ctx, h.rid); err != nil {
 		return r, err
 	}
-	return r, t.addVersion(ctx, h.rid, r)
+	return r, t.addVersion(ctx, h.rid, r, patients)
 }
 
 // Read returns the current version. A deleted resource returns [ErrDeleted] and its last version number.
 func (t *Tx) Read(ctx context.Context, resourceType, id string) (Record, error) {
 	r := Record{Type: resourceType, ID: id}
+	args := []any{t.tenant, resourceType, id}
 	err := t.tx.QueryRow(ctx, `
-		SELECT version_id, last_updated, content::text FROM resource
-		WHERE tenant_id = $1 AND res_type = $2 AND id = $3`, t.tenant, resourceType, id).
+		SELECT r.version_id, r.last_updated, r.content::text FROM resource r
+		WHERE r.tenant_id = $1 AND r.res_type = $2 AND r.id = $3`+t.access.current(resourceType, adder(&args)), args...).
 		Scan(&r.Version, &r.LastUpdated, &r.Content)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return r, ErrNotFound
+		return r, t.missing(ctx, resourceType, id)
 	}
 	if err == nil && r.Deleted() {
 		return r, ErrDeleted
@@ -149,7 +175,11 @@ func (t *Tx) Read(ctx context.Context, resourceType, id string) (Record, error) 
 
 // ReadVersion returns one version exactly as it was saved.
 func (t *Tx) ReadVersion(ctx context.Context, resourceType, id string, version int64) (Record, error) {
-	list, _, err := t.versions(ctx, resourceType, id, version+1, 1)
+	rid, _, err := t.find(ctx, resourceType, id)
+	if err != nil {
+		return Record{}, err
+	}
+	list, err := t.versions(ctx, rid, resourceType, id, version+1, 1)
 	if err != nil {
 		return Record{}, err
 	}
@@ -164,27 +194,39 @@ func (t *Tx) ReadVersion(ctx context.Context, resourceType, id string, version i
 
 // History returns up to limit versions, newest first, and the total number of versions.
 // With before above 0, it returns only versions older than that one.
-func (t *Tx) History(ctx context.Context, resourceType, id string, before int64, limit int) ([]Record, int, error) {
-	return t.versions(ctx, resourceType, id, before, limit)
-}
-
-func (t *Tx) versions(ctx context.Context, resourceType, id string, before int64, limit int) ([]Record, int, error) {
-	var rid int64
-	var total int
-	err := t.tx.QueryRow(ctx, `
-		SELECT rid, version_id FROM resource WHERE tenant_id = $1 AND res_type = $2 AND id = $3`,
-		t.tenant, resourceType, id).Scan(&rid, &total) // versions are numbered 1, 2, 3 with no gaps
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, 0, ErrNotFound
-	} else if err != nil {
-		return nil, 0, err
-	}
-	rows, err := t.tx.Query(ctx, `
-		SELECT version_id, last_updated, method, content, dict_id FROM resource_version
-		WHERE tenant_id = $1 AND rid = $2 AND ($3::bigint <= 0 OR version_id < $3)
-		ORDER BY version_id DESC LIMIT $4`, t.tenant, rid, before, limit)
+//
+// A record can move from one patient to another. A caller who is limited to some patients must be
+// able to see the current version, and then gets only the versions that belonged to those patients.
+func (t *Tx) History(ctx context.Context, resourceType, id string, before int64, limit int) (list []Record, total int, err error) {
+	rid, newest, err := t.find(ctx, resourceType, id)
 	if err != nil {
 		return nil, 0, err
+	}
+	total = int(newest) // versions are numbered 1, 2, 3 with no gaps
+	if t.access.limited(resourceType) {
+		args := []any{t.tenant, rid}
+		err := t.tx.QueryRow(ctx, `SELECT count(*) FROM resource_version v WHERE v.tenant_id = $1 AND v.rid = $2 AND `+
+			t.access.ownsVersion("v", adder(&args)), args...).Scan(&total)
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+	list, err = t.versions(ctx, rid, resourceType, id, before, limit)
+	return list, total, err
+}
+
+func (t *Tx) versions(ctx context.Context, rid int64, resourceType, id string, before int64, limit int) ([]Record, error) {
+	args := []any{t.tenant, rid, before, limit}
+	where := ""
+	if t.access.limited(resourceType) {
+		where = " AND " + t.access.ownsVersion("v", adder(&args))
+	}
+	rows, err := t.tx.Query(ctx, `
+		SELECT v.version_id, v.last_updated, v.method, v.content, v.dict_id FROM resource_version v
+		WHERE v.tenant_id = $1 AND v.rid = $2 AND ($3::bigint <= 0 OR v.version_id < $3)`+where+`
+		ORDER BY v.version_id DESC LIMIT $4`, args...)
+	if err != nil {
+		return nil, err
 	}
 	var list []Record
 	var dicts []*int
@@ -196,7 +238,7 @@ func (t *Tx) versions(ctx context.Context, resourceType, id string, before int64
 		return nil
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	for i := range list {
 		if dicts[i] == nil {
@@ -204,13 +246,13 @@ func (t *Tx) versions(ctx context.Context, resourceType, id string, before int64
 		}
 		c, err := t.codecs.get(ctx, t.tx, *dicts[i])
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if list[i].Content, err = c.decompress(list[i].Content); err != nil {
-			return nil, 0, fmt.Errorf("version %d: %w", list[i].Version, err)
+			return nil, fmt.Errorf("version %d: %w", list[i].Version, err)
 		}
 	}
-	return list, total, nil
+	return list, nil
 }
 
 // head is the current state of a resource whose row is locked until the transaction ends.
@@ -232,12 +274,21 @@ func (h head) next() (int64, time.Time) {
 
 // lock makes other changes to the same resource wait, so each gets its own version number.
 func (t *Tx) lock(ctx context.Context, resourceType, id string) (h head, err error) {
+	limited := t.access.limited(resourceType)
+	if limited { // before waiting for a lock, which would show that a hidden record exists
+		if _, _, err := t.find(ctx, resourceType, id); err != nil {
+			return h, err
+		}
+	}
 	err = t.tx.QueryRow(ctx, `
 		SELECT rid, version_id, last_updated, deleted FROM resource
 		WHERE tenant_id = $1 AND res_type = $2 AND id = $3 FOR UPDATE`, t.tenant, resourceType, id).
 		Scan(&h.rid, &h.version, &h.lastUpdated, &h.deleted)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = ErrNotFound
+	}
+	if err == nil && limited { // it may have moved to another patient while this waited
+		_, _, err = t.find(ctx, resourceType, id)
 	}
 	return h, err
 }
@@ -248,6 +299,9 @@ func (t *Tx) insert(ctx context.Context, r *Record, d Document) (created bool, e
 	}
 	x, err := t.prepareIndex(ctx, *r, d)
 	if err != nil {
+		return false, err
+	}
+	if err := t.maySave(x.compartment(r.Type, 0)); err != nil {
 		return false, err
 	}
 	var rid int64
@@ -264,10 +318,11 @@ func (t *Tx) insert(ctx context.Context, r *Record, d Document) (created bool, e
 	if err := t.saveIndex(ctx, rid, r.Type, x); err != nil {
 		return false, err
 	}
-	return true, t.addVersion(ctx, rid, *r)
+	return true, t.addVersion(ctx, rid, *r, x.compartment(r.Type, rid))
 }
 
-func (t *Tx) addVersion(ctx context.Context, rid int64, r Record) error {
+// addVersion saves r to the history. patients are the row numbers of the patients it belongs to.
+func (t *Tx) addVersion(ctx context.Context, rid int64, r Record, patients []int64) error {
 	var content []byte
 	var dict *int
 	if !r.Deleted() {
@@ -281,9 +336,9 @@ func (t *Tx) addVersion(ctx context.Context, rid int64, r Record) error {
 		dict = &c.id
 	}
 	_, err := t.tx.Exec(ctx, `
-		INSERT INTO resource_version (tenant_id, rid, version_id, res_type, last_updated, method, content, dict_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-		t.tenant, rid, r.Version, r.Type, r.LastUpdated, r.Method, content, dict)
+		INSERT INTO resource_version (tenant_id, rid, version_id, res_type, last_updated, method, content, dict_id, patients)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		t.tenant, rid, r.Version, r.Type, r.LastUpdated, r.Method, content, dict, patients)
 	return err
 }
 
@@ -301,7 +356,8 @@ func (t *Tx) prepareIndex(ctx context.Context, r Record, d Document) (*indexer, 
 }
 
 // lockPatients makes sure every patient in ids exists, and keeps them from being
-// deleted until this transaction ends. It returns their row numbers.
+// deleted until this transaction ends. It returns their row numbers. A patient that
+// the caller may not reach is treated as one that does not exist.
 func (t *Tx) lockPatients(ctx context.Context, ids []string) (map[string]int64, error) {
 	found := map[string]int64{}
 	ids = slices.Clone(ids)
@@ -310,9 +366,10 @@ func (t *Tx) lockPatients(ctx context.Context, ids []string) (map[string]int64, 
 	if len(ids) == 0 {
 		return found, nil
 	}
+	args := []any{t.tenant, ids}
 	rows, err := t.tx.Query(ctx, `
-		SELECT id, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2) AND NOT deleted
-		ORDER BY rid FOR KEY SHARE`, t.tenant, ids)
+		SELECT r.id, r.rid FROM resource r WHERE r.tenant_id = $1 AND r.res_type = 'Patient' AND r.id = ANY($2) AND NOT r.deleted`+
+		t.access.onlyPatients(adder(&args))+` ORDER BY r.rid FOR KEY SHARE`, args...)
 	if err != nil {
 		return nil, err
 	}

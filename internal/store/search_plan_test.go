@@ -45,6 +45,10 @@ func TestSearchesUseIndexes(t *testing.T) {
 			SELECT 1, rid, $1, 'Encounter', 'e' || rid % 20000 FROM resource WHERE res_type = 'Observation'`, []any{param("Observation.encounter")}},
 		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content)
 			SELECT 1, 'Encounter', 'e' || n, 1, '2025-01-01', '{"resourceType":"Encounter"}' FROM generate_series(1, 20000) n`, nil},
+		{`INSERT INTO resource_compartment (tenant_id, patient_rid, rid) SELECT 1, coalesce(s_patient, rid), rid FROM resource WHERE res_type <> 'Encounter'`, nil},
+		{`INSERT INTO access_user (tenant_id, issuer, subject, all_patients) SELECT 1, $1, u, false FROM unnest('{few,many}'::text[]) u`, []any{testIssuer}},
+		{`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, user_id, rid FROM access_user JOIN resource
+			ON res_type = 'Patient' AND substr(id, 2)::int <= CASE subject WHEN 'few' THEN 50 ELSE 1500 END`, nil},
 		// Each observation has two components: k1 to k100 with a number, and the common k0.
 		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) SELECT 1, rid, $1, 1, 'k' || CASE part WHEN 1 THEN 1 + rid % 100 ELSE 0 END, part
 			FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation'`, []any{param("Observation.component-code")}},
@@ -58,11 +62,76 @@ func TestSearchesUseIndexes(t *testing.T) {
 		}
 	}
 
-	for _, tt := range []struct {
+	one := Caller{Issuer: testIssuer, AllPatients: true, OnePatient: true, Patient: "p7"}
+	few, many := Caller{Issuer: testIssuer, Subject: "few"}, Caller{Issuer: testIssuer, Subject: "many"} // 50 and 1,500 patients
+	type test struct {
 		query  string
 		pages  int
 		lookup int // to find linked records first
-	}{
+	}
+	check := func(c Caller, tt test) {
+		t.Helper()
+		typ, query, _ := strings.Cut(tt.query, "?")
+		form, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := search.Parse(typ, form, "http://x/aa/fhir", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.InTenant(ctx, a, c, func(tx *Tx) error {
+			b, err := tx.newBuilder(ctx, q)
+			if err != nil {
+				return err
+			}
+			sql, _ := b.selectRows(segment{limit: 21})
+			lookup := 0
+			pages, out, err := explain(ctx, tx, sql, b.args)
+			if err != nil {
+				return err
+			}
+			// Looking up the linked records counts too.
+			var add func(c *search.Clause) error
+			add = func(c *search.Clause) error {
+				if c.Link == nil {
+					return nil
+				}
+				for i := range c.Link.To {
+					to := &c.Link.To[i]
+					if sql, args := b.findSQL(to); sql != "" {
+						n, _, err := explain(ctx, tx, sql, args)
+						if err != nil {
+							return err
+						}
+						t.Logf("%4d pages  to look up %s", n, to.Type)
+						lookup += n
+					}
+					if err := add(&to.Clause); err != nil {
+						return err
+					}
+				}
+				return nil
+			}
+			for i := range q.Clauses {
+				if err := add(&q.Clauses[i]); err != nil {
+					return err
+				}
+			}
+			t.Logf("%4d pages  %s %s", pages, tt.query, c.Subject+c.Patient)
+			if lookup > tt.lookup {
+				t.Errorf("%s: looking up linked records read %d pages", tt.query, lookup)
+			}
+			if pages > tt.pages {
+				t.Errorf("%s read %d pages, want at most %d\n%s\n%s", tt.query, pages, tt.pages, sql, out)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tt.query, err)
+		}
+	}
+	for _, tt := range []test{
 		{"Observation?", 80, 0},
 		{"Observation?_sort=date", 80, 0},
 		{"Observation?_sort=-_lastUpdated", 80, 3000},
@@ -110,65 +179,47 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 4000},
 		{"Encounter?_has:Observation:encounter:patient.name:missing=false&_sort=-_lastUpdated", 1500, 14000},
 	} {
-		typ, query, _ := strings.Cut(tt.query, "?")
-		form, err := url.ParseQuery(query)
-		if err != nil {
-			t.Fatal(err)
-		}
-		q, err := search.Parse(typ, form, "http://x/aa/fhir", time.UTC, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		err = s.InTenant(ctx, a, func(tx *Tx) error {
-			b, err := tx.newBuilder(ctx, q)
-			if err != nil {
-				return err
-			}
-			sql, _ := b.selectRows(segment{limit: 21})
-			lookup := 0
-			pages, out, err := explain(ctx, tx, sql, b.args)
-			if err != nil {
-				return err
-			}
-			// Looking up the linked records counts too.
-			var add func(c *search.Clause) error
-			add = func(c *search.Clause) error {
-				if c.Link == nil {
-					return nil
-				}
-				for i := range c.Link.To {
-					to := &c.Link.To[i]
-					if sql, args := b.findSQL(to); sql != "" {
-						n, _, err := explain(ctx, tx, sql, args)
-						if err != nil {
-							return err
-						}
-						t.Logf("%4d pages  to look up %s", n, to.Type)
-						lookup += n
-					}
-					if err := add(&to.Clause); err != nil {
-						return err
-					}
-				}
-				return nil
-			}
-			for i := range q.Clauses {
-				if err := add(&q.Clauses[i]); err != nil {
-					return err
-				}
-			}
-			t.Logf("%4d pages  %s", pages, tt.query)
-			if lookup > tt.lookup {
-				t.Errorf("%s: looking up linked records read %d pages", tt.query, lookup)
-			}
-			if pages > tt.pages {
-				t.Errorf("%s read %d pages, want at most %d\n%s\n%s", tt.query, pages, tt.pages, sql, out)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatalf("%s: %v", tt.query, err)
-		}
+		check(everyone, tt)
+	}
+	// Callers who are limited to some patients. PostgreSQL can start from all records of their patients,
+	// about 4 pages each, or read other records in order and check each one.
+	for _, tt := range []struct {
+		caller Caller
+		test
+	}{
+		{one, test{"Observation?", 300, 0}}, // of 21 records
+		{one, test{"Observation?code=c1", 300, 0}},
+		{one, test{"Observation?code=local-c1", 300, 0}},
+		{one, test{"Observation?_sort=-_lastUpdated", 300, 0}},
+		{one, test{"Observation?patient=p7&code=c1", 80, 0}},
+		{one, test{"Observation?patient=p4000", 0, 0}},
+		{one, test{"Encounter?", 200, 0}},
+		{one, test{"Patient?", 20, 0}},
+		{one, test{"Observation?patient.name:missing=false", 300, 50}},
+		{one, test{"Patient?_has:Observation:patient:code=c1", 50, 300}},
+		{few, test{"Observation?", 10000, 0}}, // of 1,050 records
+		{few, test{"Observation?code=c1", 10000, 0}},
+		{few, test{"Observation?date=2022-02-03", 1000, 0}},
+		{few, test{"Observation?patient=p7", 400, 0}},
+		{few, test{"Observation?patient=p7&code=c1", 80, 0}},
+		{few, test{"Observation?_id=o55", 80, 0}},
+		{few, test{"Patient?", 400, 0}},
+		{few, test{"Patient?name=abc", 80, 0}},
+		{few, test{"Patient?_has:Observation:patient:code=c1", 400, 10000}},
+		{many, test{"Observation?", 2000, 0}}, // of 31,500 records
+		{many, test{"Observation?code=c1", 2000, 0}},
+		{many, test{"Observation?code=local-c1", 2000, 0}},
+		{many, test{"Observation?patient=p7&code=c1", 80, 0}},
+		{many, test{"Observation?_id=o55", 80, 0}},
+		{many, test{"Encounter?", 80, 0}},
+		{many, test{"Patient?", 10000, 0}},
+		{many, test{"Observation?patient.name:missing=false", 2000, 10000}},
+		// Finding the components takes 8,744 pages without a limit on patients. The rest is checking whose each match is.
+		{one, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
+		{few, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
+		{many, test{"Observation?component-code-value-quantity=k7$gt500", 13000, 0}},
+	} {
+		check(tt.caller, tt.test)
 	}
 
 	// Each of these starts from a page of 20 results.
@@ -183,7 +234,7 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Encounter", "Observation.encounter", true, 1000},
 	} {
 		typ, code, _ := strings.Cut(tt.name, ".")
-		err := s.InTenant(ctx, a, func(tx *Tx) error {
+		err := s.InTenant(ctx, a, everyone, func(tx *Tx) error {
 			var rids []int64
 			if err := tx.tx.QueryRow(ctx, `SELECT array_agg(rid) FROM (SELECT rid FROM resource WHERE res_type = $1 ORDER BY rid LIMIT 20) x`, tt.from).Scan(&rids); err != nil {
 				return err
@@ -231,7 +282,7 @@ func TestIndexingNeedsAddress(t *testing.T) {
 	if err := PrepareSearch(ctx, owner, "", func(string) {}); err != nil {
 		t.Errorf("an empty database needs no address: %v", err)
 	}
-	err := s.InTenant(ctx, a, func(tx *Tx) error {
+	err := s.InTenant(ctx, a, everyone, func(tx *Tx) error {
 		_, err := tx.tx.Exec(ctx, oneRow[0])
 		return err
 	})

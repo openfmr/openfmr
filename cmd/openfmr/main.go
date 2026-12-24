@@ -21,6 +21,7 @@ type command struct {
 }
 
 var commands = []command{
+	{"access", "Choose which patients a user or app may reach", runAccess},
 	{"dev", "Start everything on this computer, for development", runDev},
 	{"migrate", "Create or update the database", runMigrate},
 	{"serve", "Run the server", runServe},

@@ -188,43 +188,45 @@ func randomRule(r *rand.Rand, typ string, links int) *rule {
 	return &c
 }
 
+// linkedRecords saves random records that refer to each other.
+func (w *world) linkedRecords(r *rand.Rand, tenant string, count int) (all []*record) {
+	maybe := func(list ...string) []string { return list[:r.IntN(len(list)+1)] }
+	id := func(typ, letter string, n int) string { return fmt.Sprintf("%s/%s%d", typ, letter, r.IntN(n)) }
+	add := func(n int, typ, letter string, fill func(*record)) {
+		for i := range n {
+			x := &record{typ: typ, id: fmt.Sprintf("%s%d", letter, i), values: map[string][]string{}, links: map[string][]string{}}
+			fill(x)
+			w.want(w.do("PUT", "/"+tenant+"/fhir/"+typ+"/"+x.id, x.json()), 201)
+			all = append(all, x)
+		}
+	}
+	add(4, "Practitioner", "d", func(x *record) { x.values["family"] = maybe(pick(r, linkNames...)) })
+	add(12, "Patient", "p", func(x *record) {
+		x.values["family"], x.values["gender"] = maybe(pick(r, linkNames...)), maybe(pick(r, "male", "female"))
+		x.links["general-practitioner"] = maybe(id("Practitioner", "d", 4), id("Practitioner", "d", 4))
+	})
+	add(count/4, "Encounter", "e", func(x *record) {
+		x.values["status"] = []string{pick(r, "planned", "finished")}
+		x.links["subject"], x.links["practitioner"] = maybe(id("Patient", "p", 12)), maybe(id("Practitioner", "d", 4))
+	})
+	add(count, "Observation", "o", func(x *record) {
+		x.values["status"] = []string{"final"}
+		x.values["code"] = []string{pick(r, "c1", "c2", "c3"), pick(r, "c4", "c5")}[:1+r.IntN(2)]
+		x.links["subject"] = maybe(pick(r, id("Patient", "p", 12), id("Patient", "p", 12), "Group/p1"))
+		x.links["encounter"] = maybe(id("Encounter", "e", count/4+3)) // some do not exist
+		x.links["performer"] = maybe(id("Patient", "p", 12), id("Practitioner", "d", 4), "Organization/p1")
+	})
+	return all
+}
+
 // TestLinkedSearchMatchesSimpleCheck compares random searches with a simple check in Go.
 func TestLinkedSearchMatchesSimpleCheck(t *testing.T) {
 	w := start(t)
 	seed := uint64(time.Now().UnixNano())
 	t.Logf("seed %d", seed)
 	r := rand.New(rand.NewPCG(seed, 0))
-	maybe := func(list ...string) []string { return list[:r.IntN(len(list)+1)] }
-	make := func(tenant string, count int) (all []*record) {
-		id := func(typ, letter string, n int) string { return fmt.Sprintf("%s/%s%d", typ, letter, r.IntN(n)) }
-		add := func(n int, typ, letter string, fill func(*record)) {
-			for i := range n {
-				x := &record{typ: typ, id: fmt.Sprintf("%s%d", letter, i), values: map[string][]string{}, links: map[string][]string{}}
-				fill(x)
-				w.want(w.do("PUT", "/"+tenant+"/fhir/"+typ+"/"+x.id, x.json()), 201)
-				all = append(all, x)
-			}
-		}
-		add(4, "Practitioner", "d", func(x *record) { x.values["family"] = maybe(pick(r, linkNames...)) })
-		add(12, "Patient", "p", func(x *record) {
-			x.values["family"], x.values["gender"] = maybe(pick(r, linkNames...)), maybe(pick(r, "male", "female"))
-			x.links["general-practitioner"] = maybe(id("Practitioner", "d", 4), id("Practitioner", "d", 4))
-		})
-		add(count/4, "Encounter", "e", func(x *record) {
-			x.values["status"] = []string{pick(r, "planned", "finished")}
-			x.links["subject"], x.links["practitioner"] = maybe(id("Patient", "p", 12)), maybe(id("Practitioner", "d", 4))
-		})
-		add(count, "Observation", "o", func(x *record) {
-			x.values["status"] = []string{"final"}
-			x.values["code"] = []string{pick(r, "c1", "c2", "c3"), pick(r, "c4", "c5")}[:1+r.IntN(2)]
-			x.links["subject"] = maybe(pick(r, id("Patient", "p", 12), id("Patient", "p", 12), "Group/p1"))
-			x.links["encounter"] = maybe(id("Encounter", "e", count/4+3)) // some do not exist
-			x.links["performer"] = maybe(id("Patient", "p", 12), id("Practitioner", "d", 4), "Organization/p1")
-		})
-		return all
-	}
-	make("bb", 20) // may never show up
-	all := make("aa", 120)
+	w.linkedRecords(r, "bb", 20) // may never show up
+	all := w.linkedRecords(r, "aa", 120)
 	for _, x := range all {
 		if (x.typ == "Encounter" || x.typ == "Observation") && r.IntN(10) == 0 || x.typ == "Practitioner" && x.id == "d3" {
 			w.want(w.do("DELETE", "/aa/fhir/"+x.typ+"/"+x.id, ""), 204)
