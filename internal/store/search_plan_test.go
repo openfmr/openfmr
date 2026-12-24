@@ -45,6 +45,12 @@ func TestSearchesUseIndexes(t *testing.T) {
 			SELECT 1, rid, $1, 'Encounter', 'e' || rid % 20000 FROM resource WHERE res_type = 'Observation'`, []any{param("Observation.encounter")}},
 		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content)
 			SELECT 1, 'Encounter', 'e' || n, 1, '2025-01-01', '{"resourceType":"Encounter"}' FROM generate_series(1, 20000) n`, nil},
+		// Each observation has two components: k1 to k100 with a number, and the common k0.
+		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) SELECT 1, rid, $1, 1, 'k' || CASE part WHEN 1 THEN 1 + rid % 100 ELSE 0 END, part
+			FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation'`, []any{param("Observation.component-code")}},
+		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high, part)
+			SELECT 1, rid, $1, 'mg', n, n, n, n, part FROM (SELECT rid, part, rid / 100 % 1000 AS n FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation') x`,
+			[]any{param("Observation.component-value-quantity")}},
 		{`VACUUM ANALYZE`, nil},
 	} {
 		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
@@ -80,6 +86,12 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Patient?name=abc", 80, 0},
 		{"Patient?identifier=http://a|mrnp77", 80, 0},
 		{"Patient?_id=p5", 80, 0},
+		{"Observation?code-value-quantity=c1$gt500", 400, 0},
+		{"Observation?code-value-quantity=c1$gt500,c2$gt500", 35000, 0}, // checks the value of every c1 and c2
+		{"Observation?component-code-value-quantity=k7$gt500", 9000, 0},
+		{"Observation?component-code-value-quantity=nothing$gt500", 100, 0},
+		{"Observation?patient=p7&component-code-value-quantity=k7$gt500", 9000, 0},
+		{"Observation?combo-code-value-quantity=c2$gt500", 9000, 0},
 
 		// Linked records. The first group are few enough to look up first.
 		{"Observation?patient.name=abc", 100, 100},
@@ -94,8 +106,8 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Observation?patient.name:missing=false", 400, 200},
 		{"Observation?encounter._lastUpdated=ge2020", 500, 3000},
 		{"Patient?_has:Observation:patient:code=c1", 1500, 600},
-		{"Patient?_has:Observation:patient:status=final", 500, 500},
-		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 500},
+		{"Patient?_has:Observation:patient:status=final", 500, 4000}, // three pages for each of 1,001 records,
+		{"Encounter?_has:Observation:encounter:status=final&_sort=-_lastUpdated", 1000, 4000},
 		{"Encounter?_has:Observation:encounter:patient.name:missing=false&_sort=-_lastUpdated", 1500, 14000},
 	} {
 		typ, query, _ := strings.Cut(tt.query, "?")

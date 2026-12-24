@@ -37,6 +37,7 @@ type resource struct {
 	Expression string
 	Target     []string
 	XpathUsage string
+	Component  []struct{ Definition string }
 	Resource   []struct {
 		Code  string
 		Param []string
@@ -122,9 +123,13 @@ func main() {
 // searchParameters writes one line for each resource type and parameter.
 func (g *generator) searchParameters(list []resource) {
 	var lines []string
+	codes := map[string]string{}
+	for _, r := range list {
+		codes[r.URL] = r.Code
+	}
 	for _, r := range list {
 		switch {
-		case r.Expression == "" || r.Type == "composite" || r.Type == "special" || r.XpathUsage != "normal":
+		case r.Expression == "" || r.Type == "special" || r.XpathUsage != "normal":
 			continue // not supported
 		case slices.Contains(r.Base, "Resource") || slices.Contains(r.Base, "DomainResource"):
 			continue // the same for every type, so written by hand in param.go
@@ -133,7 +138,7 @@ func (g *generator) searchParameters(list []resource) {
 			// The expression covers every type the parameter is for.
 			var parts []string
 			for _, part := range split(r.Expression) {
-				if strings.HasPrefix(strings.TrimLeft(part, "("), base+".") {
+				if part == base || strings.HasPrefix(strings.TrimLeft(part, "("), base+".") {
 					parts = append(parts, part)
 				}
 			}
@@ -144,6 +149,13 @@ func (g *generator) searchParameters(list []resource) {
 				fail("no expression for " + base + "." + r.Code)
 			}
 			targets := strings.Join(r.Target, "|")
+			if r.Type == "composite" { // the parameters it is made of
+				var names []string
+				for _, c := range r.Component {
+					names = append(names, codes[c.Definition])
+				}
+				targets = strings.Join(names, "|")
+			}
 			lines = append(lines, strings.Join([]string{base, r.Code, r.Type, strings.Join(parts, " | "), targets}, "\t"))
 		}
 	}

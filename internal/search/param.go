@@ -23,6 +23,7 @@ const (
 	Quantity  Kind = "quantity"
 	Reference Kind = "reference"
 	URI       Kind = "uri"
+	Composite Kind = "composite" // several values joined with $
 )
 
 // Promoted names a set of columns in the resource table that hold a parameter's values.
@@ -50,6 +51,14 @@ type Param struct {
 	// followed. The others give the web address of a definition, such as a questionnaire.
 	Links bool
 
+	// Parts are the parameters that a composite joins. One of the lists must match completely.
+	// A composite stores nothing itself.
+	Parts [][]*Param
+
+	// Element is set when a composite needs this parameter's values to come from the same
+	// repeated element, such as "component". The values are then stored with its number.
+	Element string
+
 	expression *fhir.Expression
 	fold       bool // ignore upper and lower case in a token
 	deceased   bool // needs its own rule
@@ -61,7 +70,22 @@ const extractorVersion = 2
 
 // Expression describes how the values are found. When it changes, resources are indexed again.
 func (p *Param) Expression() string {
-	return fmt.Sprintf("v%d %s %v %v", extractorVersion, p.expression, p.Targets, p.fold)
+	if p.Kind == Composite {
+		var lists []string
+		for _, list := range p.Parts {
+			var codes []string
+			for _, part := range list {
+				codes = append(codes, part.Code)
+			}
+			lists = append(lists, strings.Join(codes, "$"))
+		}
+		return strings.Join(lists, " | ")
+	}
+	s := fmt.Sprintf("v%d %s %v %v", extractorVersion, p.expression, p.Targets, p.fold)
+	if p.Element != "" {
+		s += " numbered by " + p.Element
+	}
+	return s
 }
 
 // Params returns the parameters of a resource type, in a fixed order.
@@ -122,6 +146,7 @@ var combined = map[string][]string{
 // parameters.txt holds the official search parameters. Fields are separated by tabs:
 //
 //	type  code  kind  FHIRPath expression  reference targets
+//	type  code  composite  the elements that hold all the values  the parameters it joins
 //	@patient  type  the parameters that say which patients a record belongs to
 //
 //go:embed parameters.txt
@@ -136,6 +161,7 @@ var (
 )
 
 func init() {
+	composites := map[*Param][]string{}
 	for line := range strings.Lines(parametersText) {
 		f := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
 		switch {
@@ -147,6 +173,10 @@ func init() {
 					compartment[f[1]] = append(compartment[f[1]], p)
 				}
 			}
+		case len(f) > 2 && f[2] == string(Composite) && fhir.IsType(f[0]):
+			p := &Param{Type: f[0], Code: f[1], Kind: Composite}
+			composites[p] = f
+			add(p)
 		case line[0] != '#' && line[0] != '@' && fhir.IsType(f[0]):
 			p := &Param{Type: f[0], Code: f[1], Kind: Kind(f[2]), Expands: combined[f[0]+"."+f[1]], expression: compile(f[3])}
 			if f[4] != "" {
@@ -161,12 +191,36 @@ func init() {
 			add(p)
 		}
 	}
+	for p, f := range composites {
+		p.join(strings.Split(f[3], " | "), strings.Split(f[4], "|"))
+	}
 	for _, typ := range fhir.Types {
 		for _, p := range common {
 			p.Type = typ
 			add(&p)
 		}
 		promote(typ)
+	}
+}
+
+// join fills in the parts of a composite. elements are the paths that hold all of its values.
+func (p *Param) join(elements, codes []string) {
+	first := Find(p.Type, codes[0])
+	for i := range max(1, len(first.Expands)) { // such as combo-code: first code, then component-code
+		var list []*Param
+		for _, code := range codes {
+			part := Find(p.Type, code)
+			if part.Expands != nil {
+				part = Find(p.Type, part.Expands[i])
+			}
+			for _, path := range elements {
+				if path != p.Type && !fhir.SingleValue(path) && strings.Contains(part.expression.String(), path+".") {
+					part.Element = strings.TrimPrefix(path, p.Type+".")
+				}
+			}
+			list = append(list, part)
+		}
+		p.Parts = append(p.Parts, list)
 	}
 }
 

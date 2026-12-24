@@ -17,10 +17,13 @@ import (
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/search"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 // TestSearchOtherTypes has expectations written by hand from the FHIR specification.
 func TestSearchOtherTypes(t *testing.T) {
+	normal := store.MaxLinked
+	defer func() { store.MaxLinked = normal }()
 	w := start(t)
 	for _, id := range []string{"p1", "p2"} {
 		w.want(w.do("PUT", "/aa/fhir/Patient/"+id, `{"resourceType":"Patient","id":"`+id+`"}`), 201)
@@ -42,6 +45,13 @@ func TestSearchOtherTypes(t *testing.T) {
 		"Invoice/i1":                `"status":"issued","totalNet":{"value":48,"currency":"NPR"}`,
 		"Questionnaire/q1":          `"status":"active","url":"http://example.org/q","version":"2"`,
 		"QuestionnaireResponse/qr1": `"status":"completed","questionnaire":"http://example.org/q|2","subject":{"reference":"Patient/p1"}`,
+		// Two contexts, characteristics and so on, so that values from different ones could be mixed up.
+		"Questionnaire/q2":     `"status":"active","useContext":[{"code":{"code":"age"},"valueRange":{"low":{"value":10,"system":"http://unitsofmeasure.org","code":"a"},"high":{"value":20,"system":"http://unitsofmeasure.org","code":"a"}}},{"code":{"code":"venue"},"valueCodeableConcept":{"coding":[{"code":"home"}]}},{"code":{"code":"focus"},"valueCodeableConcept":{"coding":[{"code":"asthma"}]}}]`,
+		"Group/g1":             `"type":"person","actual":false,"characteristic":[{"code":{"coding":[{"code":"gender"}]},"valueCodeableConcept":{"coding":[{"code":"female"}]},"exclude":false},{"code":{"coding":[{"code":"smoker"}]},"valueBoolean":true,"exclude":false}]`,
+		"DocumentReference/d1": `"status":"current","content":[{"attachment":{"title":"x"}}],"relatesTo":[{"code":"replaces","target":{"reference":"DocumentReference/old"}},{"code":"signs","target":{"reference":"DocumentReference/other"}}]`,
+		"MolecularSequence/s1": `"coordinateSystem":0,"referenceSeq":{"genomeBuild":"GRCh37","chromosome":{"coding":[{"code":"7"}]},"windowStart":100,"windowEnd":200},"variant":[{"start":110,"end":120},{"start":150,"end":160}]`,
+		"Observation/o1":       `"status":"final","code":{"coding":[{"code":"bp"},{"code":"local"}]},"effectiveDateTime":"2026-01-01","component":[{"code":{"coding":[{"code":"sys"}]},"valueQuantity":{"value":150,"system":"http://unitsofmeasure.org","code":"mm"}},{"code":{"coding":[{"code":"dia"}]},"valueQuantity":{"value":80,"system":"http://unitsofmeasure.org","code":"mm"}},{"code":{"coding":[{"code":"pos"}]},"valueCodeableConcept":{"coding":[{"code":"sitting"}]}}],"subject":{"reference":"Patient/p1"}`,
+		"Observation/o2":       `"status":"final","code":{"coding":[{"code":"note"},{"code":"local"}]},"valueString":"All $ fine, thanks"`,
 	} {
 		typ, id, _ := strings.Cut(path, "/")
 		want := 201
@@ -51,50 +61,78 @@ func TestSearchOtherTypes(t *testing.T) {
 		w.want(w.do("PUT", "/aa/fhir/"+path, `{"resourceType":"`+typ+`","id":"`+id+`",`+fields+`}`), want)
 	}
 	for query, want := range map[string]string{
-		"Encounter?patient=p1":                                           "e1",
-		"Encounter?subject=Patient/p2":                                   "e2",
-		"Encounter?status=finished":                                      "e1",
-		"Encounter?status=http://hl7.org/fhir/encounter-status|finished": "e1",
-		"Encounter?status=http://example.org|finished":                   "",
-		"Encounter?class=AMB":                                            "e1",
-		"Encounter?date=2026-03-03":                                      "", // the period is longer than that day
-		"Encounter?date=ge2026-03-04":                                    "e2 e1",
-		"Encounter?date=lt2026-04":                                       "e1",
-		"Encounter?_sort=date":                                           "e1 e2",
-		"Encounter?practitioner=d1":                                      "e1",
-		"Encounter?participant=Practitioner/d1":                          "e1",
-		"Encounter?length=gt3":                                           "e1",
-		"Encounter?length=gt3||d":                                        "e1",
-		"Encounter?length=gt5":                                           "",
-		"Condition?code=I10":                                             "c1",
-		"Condition?code=38341003&patient=p1":                             "c1",
-		"Condition?encounter=e1":                                         "c1",
-		"Condition?onset-age=gt50":                                       "c1",
-		"Condition?onset-age=lt25":                                       "c2",
-		"Condition?recorded-date=2026-03-02":                             "c1",
-		"Condition?recorded-date:missing=true":                           "c2",
-		"Appointment?patient=p1":                                         "a1",
-		"Appointment?patient=p2":                                         "a1",
-		"Appointment?practitioner=d1":                                    "a1",
-		"Appointment?location=d1":                                        "",
-		"Appointment?date=2026-04-01":                                    "a1",
-		"MedicationRequest?code=860975":                                  "m1",
-		"MedicationRequest?medication=Medication/med1":                   "m2",
-		"MedicationRequest?patient=p1&_sort=-authoredon":                 "m1 m2",
-		"RiskAssessment?probability=0.02":                                "r1",
-		"RiskAssessment?probability=lt0.01":                              "",
-		"Invoice?totalnet=gt40":                                          "i1",
-		"Invoice?totalnet=48|urn:iso:std:iso:4217|NPR":                   "i1",
-		"Invoice?totalnet=48|urn:iso:std:iso:4217|USD":                   "",
-		"Organization?name=city":                                         "org1",
-		"Patient?organization=org1":                                      "p1",
-		"QuestionnaireResponse?questionnaire=http://example.org/q":       "qr1",
+		"Encounter?patient=p1":                                                             "e1",
+		"Encounter?subject=Patient/p2":                                                     "e2",
+		"Encounter?status=finished":                                                        "e1",
+		"Encounter?status=http://hl7.org/fhir/encounter-status|finished":                   "e1",
+		"Encounter?status=http://example.org|finished":                                     "",
+		"Encounter?class=AMB":                                                              "e1",
+		"Encounter?date=2026-03-03":                                                        "", // the period is longer than that day
+		"Encounter?date=ge2026-03-04":                                                      "e2 e1",
+		"Encounter?date=lt2026-04":                                                         "e1",
+		"Encounter?_sort=date":                                                             "e1 e2",
+		"Encounter?practitioner=d1":                                                        "e1",
+		"Encounter?participant=Practitioner/d1":                                            "e1",
+		"Encounter?length=gt3":                                                             "e1",
+		"Encounter?length=gt3||d":                                                          "e1",
+		"Encounter?length=gt5":                                                             "",
+		"Condition?code=I10":                                                               "c1",
+		"Condition?code=38341003&patient=p1":                                               "c1",
+		"Condition?encounter=e1":                                                           "c1",
+		"Condition?onset-age=gt50":                                                         "c1",
+		"Condition?onset-age=lt25":                                                         "c2",
+		"Condition?recorded-date=2026-03-02":                                               "c1",
+		"Condition?recorded-date:missing=true":                                             "c2",
+		"Appointment?patient=p1":                                                           "a1",
+		"Appointment?patient=p2":                                                           "a1",
+		"Appointment?practitioner=d1":                                                      "a1",
+		"Appointment?location=d1":                                                          "",
+		"Appointment?date=2026-04-01":                                                      "a1",
+		"MedicationRequest?code=860975":                                                    "m1",
+		"MedicationRequest?medication=Medication/med1":                                     "m2",
+		"MedicationRequest?patient=p1&_sort=-authoredon":                                   "m1 m2",
+		"RiskAssessment?probability=0.02":                                                  "r1",
+		"RiskAssessment?probability=lt0.01":                                                "",
+		"Invoice?totalnet=gt40":                                                            "i1",
+		"Invoice?totalnet=48|urn:iso:std:iso:4217|NPR":                                     "i1",
+		"Invoice?totalnet=48|urn:iso:std:iso:4217|USD":                                     "",
+		"Organization?name=city":                                                           "org1",
+		"Patient?organization=org1":                                                        "p1",
+		"QuestionnaireResponse?questionnaire=http://example.org/q":                         "qr1",
+		"Questionnaire?context-type-value=venue$home":                                      "q2",
+		"Questionnaire?context-type-value=venue$asthma":                                    "",
+		"Questionnaire?context-type-value=venue$asthma,focus$asthma":                       "q2",
+		"Questionnaire?context-type-quantity=age$gt15":                                     "q2",
+		"Questionnaire?context-type-quantity=venue$gt15":                                   "",
+		"Group?characteristic-value=gender$female":                                         "g1",
+		"Group?characteristic-value=smoker$true":                                           "g1",
+		"Group?characteristic-value=smoker$female":                                         "",
+		"DocumentReference?relationship=DocumentReference/old$replaces":                    "d1",
+		"DocumentReference?relationship=DocumentReference/old$signs":                       "",
+		"MolecularSequence?chromosome-variant-coordinate=7$gt140$lt170":                    "s1",
+		"MolecularSequence?chromosome-variant-coordinate=7$gt140$lt130":                    "", // one start and another end
+		"MolecularSequence?chromosome-variant-coordinate=8$gt140$lt170":                    "",
+		"MolecularSequence?chromosome-window-coordinate=7$ge100$le200":                     "s1",
+		"Observation?component-code-value-quantity=sys$gt140":                              "o1",
+		"Observation?component-code-value-quantity=dia$gt140":                              "",
+		"Observation?component-code-value-quantity=|sys$gt140||mm":                         "o1",
+		"Observation?component-code-value-concept=pos$sitting":                             "o1",
+		"Observation?component-code-value-concept=sys$sitting":                             "",
+		"Observation?combo-code-value-concept=pos$sitting":                                 "o1",
+		`Observation?code-value-string=note$all \$ fine\, th`:                              "o2",
+		"Observation?code-value-string=local$all":                                          "o2",
+		"Observation?code-value-string=bp$all":                                             "",
+		"Patient?_has:Observation:patient:component-code-value-quantity=sys$gt140":         "p1",
+		"Patient?_has:Observation:patient:component-code-value-quantity=dia$gt140":         "",
 		"QuestionnaireResponse?questionnaire=" + url.QueryEscape("http://example.org/q|2"): "qr1",
 		"QuestionnaireResponse?questionnaire=" + url.QueryEscape("http://example.org/q|3"): "",
 	} {
-		ids, _ := w.searchAll("/aa/fhir/" + strings.ReplaceAll(query, "|", "%7C"))
-		if got := strings.Join(ids, " "); got != want {
-			t.Errorf("%s found %q, want %q", query, got, want)
+		path := "/aa/fhir/" + strings.NewReplacer("|", "%7C", " ", "%20", `\`, "%5C").Replace(query)
+		for _, store.MaxLinked = range []int{normal, 0} { // look up linked records first, or check each result
+			ids, _ := w.searchAll(path)
+			if got := strings.Join(ids, " "); got != want {
+				t.Errorf("%s found %q, want %q", query, got, want)
+			}
 		}
 	}
 	for query, want := range map[string]string{
@@ -130,6 +168,8 @@ func TestSearchOtherTypes(t *testing.T) {
 		"Encounter?_include=Encounter:status", "Encounter?_include=Condition:subject", "Encounter?_include=Encounter",
 		"Encounter?_include=Encounter:participant:Patient", "Practitioner?_revinclude=Encounter:patient",
 		"Organization?_sort=date", "Encounter?_include=*",
+		"Observation?code-value-quantity=x", "Observation?code-value-quantity=x$1$2", "Observation?code-value-quantity=x$", "Observation?code-value-quantity=x$high",
+		"Observation?code-value-quantity:missing=true",
 	} {
 		w.want(w.do("GET", "/aa/fhir/"+query, ""), 400)
 	}
