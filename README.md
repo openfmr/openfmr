@@ -32,8 +32,9 @@ Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres &&
 
 ## What works today
 
-- Patient and Observation: create, read, update, delete, old versions and history
-- [Search](docs/guide/search.md) by name, identifier, code, date, value and more
+- 144 of the 146 FHIR R4 resource types: create, read, update, delete, old versions and history
+- Every record is checked against the [official FHIR definitions](docs/guide/validation.md) before it is saved
+- [Search](docs/guide/search.md) for Patient and Observation by name, identifier, code, date, value and more. Other types only by `_id`, `_lastUpdated`, `_tag`, `_security` and `_profile` so far
 - Several tenants in one database, kept apart by the program and again by PostgreSQL
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/` and `user/` scopes
 - An audit record for every request from an identified caller, saved before the answer is sent
@@ -41,8 +42,9 @@ Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres &&
 
 ## What does not work yet
 
-- Other resource types, transactions, import and export
-- Checks against FHIR profiles and code lists
+- Transactions, import and export
+- Checks against national profiles and code systems such as SNOMED CT and LOINC
+- Subscriptions
 - Limiting a user to some patients: a `user/` scope gives access to the **whole tenant**
 - Requiring `If-Match` on every update
 - Audit retention and backup tools

@@ -55,7 +55,8 @@ func randomObs(r *rand.Rand, id string) obs {
 		o.codes = append(o.codes, coding{pick(r, "http://a", "http://a", "http://b", ""), pick(r, "x", "y", "z")})
 	}
 	for range r.IntN(3) {
-		o.components = append(o.components, coding{"http://a", pick(r, "x", "y", "c")})
+		// Never the same as one of the main codes: FHIR forbids that when there is a value.
+		o.components = append(o.components, pick(r, coding{"http://a", "c"}, coding{"http://c", "x"}, coding{"http://c", "y"}))
 	}
 	switch r.IntN(6) {
 	case 0: // no date
@@ -615,4 +616,28 @@ func TestIncludeAndAudit(t *testing.T) {
 	w.token = w.tokenWith(map[string]any{"scope": "user/Observation.r"})
 	w.want(w.do("GET", "/aa/fhir/Observation?code=x", ""), 403)
 	w.token = full
+}
+
+// Every resource type works the same way, so a few very different ones are enough here.
+func TestOtherTypes(t *testing.T) {
+	w := start(t)
+	patient := w.create("aa", "")
+	for typ, fields := range map[string]string{
+		"Encounter":    `"status":"finished","class":{"code":"AMB"},"subject":{"reference":"Patient/` + patient + `"}`,
+		"Organization": `"name":"Clinic"`,
+		"Medication":   `"code":{"text":"x"},"meta":{"tag":[{"code":"t"}]}`,
+		"Bundle":       `"type":"document","timestamp":"2026-01-01T00:00:00Z","identifier":{"system":"http://x","value":"1"},"entry":[{"fullUrl":"http://x/Composition/1","resource":{"resourceType":"Composition","status":"final","type":{"text":"x"},"date":"2026","author":[{"display":"x"}],"title":"x"}}]`,
+	} {
+		path := "/aa/fhir/" + typ
+		r := w.want(w.do("POST", path, `{"resourceType":"`+typ+`",`+fields+`}`), 201).json(t)
+		id := r["id"].(string)
+		w.want(w.do("GET", path+"/"+id, ""), 200)
+		if ids, _ := w.searchAll(path + "?_id=" + id); len(ids) != 1 {
+			t.Errorf("%s: search found %v", typ, ids)
+		}
+		w.want(w.do("GET", "/bb/fhir/"+typ+"/"+id, ""), 404)
+		w.want(w.do("DELETE", path+"/"+id, ""), 204)
+	}
+	w.want(w.do("POST", "/aa/fhir/Encounter", `{"resourceType":"Encounter","status":"finished"}`), 422)
+	w.want(w.do("POST", "/aa/fhir/Encounter", `{"resourceType":"Encounter","status":"finished","class":{"code":"AMB"},"subject":{"reference":"Patient/nobody"}}`), 422)
 }

@@ -1,137 +1,240 @@
 package fhir
 
 import (
+	_ "embed"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 )
 
-// definitions lists the elements the server knows, written as name:type.
-// A * after the type means the element repeats, a ! means it is required, and a list
-// in brackets gives the only allowed codes.
+// definitions.txt holds the official FHIR definitions in a short form. Fields are separated by tabs:
 //
-// This hand-written table covers Patient and Observation only. It will be replaced by the official
-// FHIR StructureDefinitions when full validation is built.
-var definitions = parseDefinitions(map[string]string{
-	"Element":         `id:string extension:Extension*`,
-	"BackboneElement": `id:string extension:Extension* modifierExtension:Extension*`,
+//	@type    Patient.link  BackboneElement            a type and the type it builds on
+//	other    Reference     !          Patient|...     an element: name, types, ! required and * repeats, value set, reference targets
+//	@rule    pat-1         element    expression text a rule for the type, or for one element of it
+//	@values  link-type                                a value set, followed by lines with a system and its codes
+//
+//go:generate go run ./generate definitions.json.zip
+//go:embed definitions.txt
+var definitionsText string
 
-	"Patient": `resourceType:string id:id meta:Meta implicitRules:uri language:code text:Narrative contained:Resource*
-		extension:Extension* modifierExtension:Extension* identifier:Identifier* active:boolean name:HumanName*
-		telecom:ContactPoint* gender:code(male|female|other|unknown) birthDate:date deceasedBoolean:boolean
-		deceasedDateTime:dateTime address:Address* maritalStatus:CodeableConcept multipleBirthBoolean:boolean
-		multipleBirthInteger:integer photo:Attachment* contact:Patient.contact* communication:Patient.communication*
-		generalPractitioner:Reference* managingOrganization:Reference link:Patient.link*`,
-	"Patient.contact": `relationship:CodeableConcept* name:HumanName telecom:ContactPoint* address:Address
-		gender:code(male|female|other|unknown) organization:Reference period:Period`,
-	"Patient.communication": `language:CodeableConcept! preferred:boolean`,
-	"Patient.link":          `other:Reference! type:code!(replaced-by|replaces|refer|seealso)`,
-
-	"Observation": `resourceType:string id:id meta:Meta implicitRules:uri language:code text:Narrative contained:Resource*
-		extension:Extension* modifierExtension:Extension* identifier:Identifier* basedOn:Reference* partOf:Reference*
-		status:code!(registered|preliminary|final|amended|corrected|cancelled|entered-in-error|unknown)
-		category:CodeableConcept* code:CodeableConcept! subject:Reference focus:Reference* encounter:Reference
-		effectiveDateTime:dateTime effectivePeriod:Period effectiveTiming:Timing effectiveInstant:instant issued:instant
-		performer:Reference* valueQuantity:Quantity valueCodeableConcept:CodeableConcept valueString:string
-		valueBoolean:boolean valueInteger:integer valueRange:Range valueRatio:Ratio valueSampledData:SampledData
-		valueTime:time valueDateTime:dateTime valuePeriod:Period dataAbsentReason:CodeableConcept
-		interpretation:CodeableConcept* note:Annotation* bodySite:CodeableConcept method:CodeableConcept
-		specimen:Reference device:Reference referenceRange:Observation.referenceRange* hasMember:Reference*
-		derivedFrom:Reference* component:Observation.component*`,
-	"Observation.referenceRange": `low:Quantity high:Quantity type:CodeableConcept appliesTo:CodeableConcept* age:Range text:string`,
-	"Observation.component": `code:CodeableConcept! valueQuantity:Quantity valueCodeableConcept:CodeableConcept
-		valueString:string valueBoolean:boolean valueInteger:integer valueRange:Range valueRatio:Ratio
-		valueSampledData:SampledData valueTime:time valueDateTime:dateTime valuePeriod:Period
-		dataAbsentReason:CodeableConcept interpretation:CodeableConcept* referenceRange:Observation.referenceRange*`,
-
-	"Timing": `event:dateTime* repeat:Timing.repeat code:CodeableConcept`,
-	"Timing.repeat": `boundsDuration:Quantity boundsRange:Range boundsPeriod:Period count:positiveInt countMax:positiveInt
-		duration:decimal durationMax:decimal durationUnit:code(s|min|h|d|wk|mo|a) frequency:positiveInt
-		frequencyMax:positiveInt period:decimal periodMax:decimal periodUnit:code(s|min|h|d|wk|mo|a)
-		dayOfWeek:code*(mon|tue|wed|thu|fri|sat|sun) timeOfDay:time* when:code* offset:unsignedInt`,
-	"SampledData": `origin:Quantity! period:decimal! factor:decimal lowerLimit:decimal upperLimit:decimal
-		dimensions:positiveInt! data:string`,
-
-	"Meta":            `versionId:id lastUpdated:instant source:uri profile:canonical* security:Coding* tag:Coding*`,
-	"Narrative":       `status:code!(generated|extensions|additional|empty) div:xhtml!`,
-	"Identifier":      `use:code(usual|official|temp|secondary|old) type:CodeableConcept system:uri value:string period:Period assigner:Reference`,
-	"HumanName":       `use:code(usual|official|temp|nickname|anonymous|old|maiden) text:string family:string given:string* prefix:string* suffix:string* period:Period`,
-	"ContactPoint":    `system:code(phone|fax|email|pager|url|sms|other) value:string use:code(home|work|temp|old|mobile) rank:positiveInt period:Period`,
-	"Address":         `use:code(home|work|temp|old|billing) type:code(postal|physical|both) text:string line:string* city:string district:string state:string postalCode:string country:string period:Period`,
-	"CodeableConcept": `coding:Coding* text:string`,
-	"Coding":          `system:uri version:string code:code display:string userSelected:boolean`,
-	"Reference":       `reference:string type:uri identifier:Identifier display:string`,
-	"Period":          `start:dateTime end:dateTime`,
-	"Attachment":      `contentType:code language:code data:base64Binary url:url size:unsignedInt hash:base64Binary title:string creation:dateTime`,
-	"Quantity":        `value:decimal comparator:code(<|<=|>=|>) unit:string system:uri code:code`,
-	"Range":           `low:Quantity high:Quantity`,
-	"Ratio":           `numerator:Quantity denominator:Quantity`,
-	"Annotation":      `authorReference:Reference authorString:string time:dateTime text:markdown!`,
-
-	// Any means the content is only checked to be an object.
-	"Extension": `url:uri! valueBase64Binary:base64Binary valueBoolean:boolean valueCanonical:canonical valueCode:code
-		valueDate:date valueDateTime:dateTime valueDecimal:decimal valueId:id valueInstant:instant valueInteger:integer
-		valueMarkdown:markdown valueOid:oid valuePositiveInt:positiveInt valueString:string valueTime:time
-		valueUnsignedInt:unsignedInt valueUri:uri valueUrl:url valueUuid:uuid valueAddress:Address
-		valueAnnotation:Annotation valueAttachment:Attachment valueCodeableConcept:CodeableConcept valueCoding:Coding
-		valueContactPoint:ContactPoint valueHumanName:HumanName valueIdentifier:Identifier valuePeriod:Period
-		valueQuantity:Quantity valueRange:Range valueRatio:Ratio valueReference:Reference valueMeta:Meta
-		valueAge:Quantity valueCount:Quantity valueDistance:Quantity valueDuration:Quantity valueMoney:Any
-		valueSampledData:SampledData valueSignature:Any valueTiming:Timing valueContactDetail:Any valueContributor:Any
-		valueDataRequirement:Any valueExpression:Any valueParameterDefinition:Any valueRelatedArtifact:Any
-		valueTriggerDefinition:Any valueUsageContext:Any valueDosage:Any`,
-})
-
-// choices are groups of elements of which a record may use only one.
-var choices = map[string][]string{
-	"Patient":               {"deceased", "multipleBirth"},
-	"Observation":           {"effective", "value"},
-	"Observation.component": {"value"},
-	"Timing.repeat":         {"bounds"},
-	"Extension":             {"value"},
-	"Annotation":            {"author"},
+// definition describes one FHIR type, including what it inherits.
+type definition struct {
+	name     string
+	base     string // such as DomainResource
+	elements map[string]*element
+	choices  map[string][]string // for an element such as value[x]: "value" and its names in JSON
+	required []string            // choices of which one must be present
+	rules    []*rule
 }
-
-// Types are the resource types the server supports.
-var Types = []string{"Observation", "Patient"}
-
-// IsType reports whether the server supports a resource type.
-func IsType(name string) bool { return slices.Contains(Types, name) }
 
 type element struct {
 	typ      string
 	repeats  bool
 	required bool
-	codes    []string
+	values   *valueSet
+	targets  []string // the types a reference may point to; empty means any
+	rules    []*rule
 }
 
-func parseDefinitions(source map[string]string) map[string]map[string]element {
-	all := map[string]map[string]element{}
-	for typ, text := range source {
-		elements := map[string]element{}
-		for _, field := range strings.Fields(text) {
-			name, spec, _ := strings.Cut(field, ":")
-			var e element
-			if i := strings.IndexByte(spec, '('); i >= 0 {
-				e.codes = strings.Split(strings.TrimSuffix(spec[i+1:], ")"), "|")
-				spec = spec[:i]
-			}
-			spec, e.required = strings.CutSuffix(spec, "!")
-			e.typ, e.repeats = strings.CutSuffix(spec, "*")
-			elements[name] = e
-		}
-		all[typ] = elements
-	}
-	for typ, elements := range all {
-		base := "Element"
-		if strings.Contains(typ, ".") {
-			base = "BackboneElement"
-		}
-		if IsType(typ) {
-			continue // resources list all their own elements
-		}
-		for name, e := range all[base] {
-			elements[name] = e
-		}
-	}
-	return all
+// A rule is a condition from the FHIR specification that must hold.
+type rule struct {
+	key, human string
+	expression *Expression
+	needs      string // the rule always holds without this element
 }
+
+type valueSet struct {
+	name  string
+	codes map[string][]string // by code system
+	any   map[string]bool     // every code, for elements that are only a code
+	list  []string            // the same, in order
+}
+
+var (
+	definitions = map[string]*definition{}
+
+	// Types are the resource types the server stores, in alphabetical order.
+	Types []string
+
+	stored = map[string]bool{}
+)
+
+// notStored are resource types that would mislead: Parameters is only used in requests, and
+// saving a Subscription would suggest that someone gets notified.
+var notStored = []string{"Parameters", "Subscription"}
+
+// IsType reports whether the server stores a resource type.
+func IsType(name string) bool { return stored[name] }
+
+// IsResource reports whether name is any FHIR resource type.
+func IsResource(name string) bool { return name != "" && isA(name, "Resource") && !isAbstract(name) }
+
+func isAbstract(name string) bool { return name == "Resource" || name == "DomainResource" }
+
+// isA reports whether typ is want or builds on it.
+func isA(typ, want string) bool {
+	for typ != "" {
+		if typ == want {
+			return true
+		}
+		if d := definitions[typ]; d != nil {
+			typ = d.base
+		} else {
+			typ = primitiveBases[typ]
+		}
+	}
+	return false
+}
+
+var primitiveBases = map[string]string{
+	"code": "string", "id": "string", "markdown": "string",
+	"url": "uri", "canonical": "uri", "uuid": "uri", "oid": "uri",
+	"positiveInt": "integer", "unsignedInt": "integer",
+}
+
+func init() {
+	if err := loadDefinitions(definitionsText); err != nil {
+		panic("definitions.txt: " + err.Error()) // built into the program, so a test catches this
+	}
+}
+
+func loadDefinitions(text string) error {
+	sets := map[string]*valueSet{}
+	wanted := map[*element]string{}
+	var d *definition
+	var set *valueSet
+	for line := range strings.Lines(text) {
+		f := strings.Split(strings.TrimSuffix(line, "\n"), "\t")
+		switch {
+		case strings.HasPrefix(line, "#"):
+		case f[0] == "@type":
+			d, set = &definition{name: f[1], base: f[2], elements: map[string]*element{}, choices: map[string][]string{}}, nil
+			definitions[d.name] = d
+		case f[0] == "@rule" && (f[1] == "dom-3" || f[1] == "ref-1"):
+			// The validator checks these itself. As written they compare every part of a resource
+			// with every contained resource, which is slow for large ones.
+		case f[0] == "@rule":
+			x, err := Compile(f[3])
+			if err != nil {
+				return fmt.Errorf("rule %s: %w", f[1], err)
+			}
+			r := &rule{key: f[1], human: f[4], expression: x}
+			if strings.HasPrefix(f[3], "contained.") {
+				r.needs = "contained"
+			}
+			if f[2] == "" {
+				d.rules = append(d.rules, r)
+				continue
+			}
+			for _, name := range d.names(f[2]) {
+				d.elements[name].rules = append(d.elements[name].rules, r)
+			}
+		case f[0] == "@values":
+			d, set = nil, &valueSet{name: f[1], codes: map[string][]string{}, any: map[string]bool{}}
+			if len(f) == 2 { // otherwise the codes are not part of FHIR
+				sets[f[1]] = set
+			}
+		case set != nil:
+			set.codes[f[0]] = append(set.codes[f[0]], f[1:]...)
+			for _, code := range f[1:] {
+				if !set.any[code] {
+					set.any[code] = true
+					set.list = append(set.list, code)
+				}
+			}
+		default:
+			choice, isChoice := strings.CutSuffix(f[0], "[x]")
+			for _, typ := range strings.Split(f[1], "|") {
+				e := &element{typ: typ, repeats: strings.Contains(f[2], "*"), required: strings.Contains(f[2], "!")}
+				if f[4] != "" {
+					e.targets = strings.Split(f[4], "|")
+				}
+				if f[3] != "" {
+					wanted[e] = f[3]
+				}
+				name := f[0]
+				if isChoice {
+					if e.required {
+						e.required = false
+						if len(d.choices[choice]) == 0 {
+							d.required = append(d.required, choice)
+						}
+					}
+					if typ == "SimpleQuantity" || typ == "MoneyQuantity" {
+						typ = "Quantity"
+					}
+					name = choice + strings.ToUpper(typ[:1]) + typ[1:]
+					d.choices[choice] = append(d.choices[choice], name)
+				}
+				d.elements[name] = e
+			}
+		}
+	}
+	for e, name := range wanted {
+		e.values = sets[name]
+	}
+	done := map[string]bool{}
+	for name := range definitions {
+		if err := inherit(name, done); err != nil {
+			return err
+		}
+		if IsResource(name) && !slices.Contains(notStored, name) {
+			Types = append(Types, name)
+			stored[name] = true
+		}
+	}
+	slices.Sort(Types)
+	return nil
+}
+
+// inherit copies what a type gets from the type it builds on.
+func inherit(name string, done map[string]bool) error {
+	d := definitions[name]
+	if d == nil {
+		return fmt.Errorf("unknown type %q", name)
+	}
+	if done[name] || d.base == "" {
+		return nil
+	}
+	done[name] = true
+	if err := inherit(d.base, done); err != nil {
+		return err
+	}
+	base := definitions[d.base]
+	for name, e := range base.elements {
+		if d.elements[name] == nil {
+			d.elements[name] = e
+		}
+	}
+	for name, list := range base.choices {
+		if d.choices[name] == nil {
+			d.choices[name] = list
+		}
+	}
+	d.required = append(d.required, base.required...)
+	d.rules = append(slices.Clone(base.rules), d.rules...)
+	return nil
+}
+
+// names returns the names in JSON of an element, which are several for one like value[x].
+func (d *definition) names(name string) []string {
+	if choice, ok := strings.CutSuffix(name, "[x]"); ok {
+		return d.choices[choice]
+	}
+	return []string{name}
+}
+
+// choice returns the element that a name in JSON is a choice of: "value" for "valueString".
+func (d *definition) choice(name string) string {
+	for i, r := range name {
+		if unicode.IsUpper(r) && slices.Contains(d.choices[name[:i]], name) {
+			return name[:i]
+		}
+	}
+	return ""
+}
+
+// has reports whether a code belongs to the set. Without a system only the code is compared.
+func (s *valueSet) has(system, code string) bool { return slices.Contains(s.codes[system], code) }

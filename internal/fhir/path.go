@@ -30,7 +30,7 @@ func Find(resourceType string, o Object, path string) []Typed {
 				if child, _ := item.(Object); item == nil || filter != "" && child[key] != want {
 					continue
 				}
-				next = append(next, Typed{definitions[t.Type][name].typ, item})
+				next = append(next, Typed{definitions[t.Type].elements[name].typ, item})
 			}
 		}
 		found = next
@@ -43,11 +43,10 @@ func HasPath(resourceType, path string) bool {
 	typ := resourceType
 	for _, step := range strings.Split(path, ".") {
 		name, _, _ := strings.Cut(step, "[")
-		e, ok := definitions[typ][name]
-		if !ok {
+		if definitions[typ] == nil || definitions[typ].elements[name] == nil {
 			return false
 		}
-		typ = e.typ
+		typ = definitions[typ].elements[name].typ
 	}
 	return true
 }

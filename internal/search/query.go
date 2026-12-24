@@ -218,7 +218,7 @@ func parseClause(resourceType, name, text, base string, zone *time.Location, now
 	case modifier == "not" && p.Kind == Token:
 		c.Not = true
 	case (modifier == "exact" || modifier == "contains") && p.Kind == String:
-	case p.Kind == Reference && fhir.IsType(modifier) || p.Kind == Reference && slices.Contains(p.targets, modifier):
+	case p.Kind == Reference && fhir.IsResource(modifier) && (len(p.targets) == 0 || slices.Contains(p.targets, modifier)):
 		refType = modifier
 	default:
 		return c, unsupported(name, "this modifier is not supported here")

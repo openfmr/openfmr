@@ -75,42 +75,44 @@ func PrepareSearch(ctx context.Context, conn *pgx.Conn, publicURL string, report
 	if err != nil {
 		return err
 	}
+	batch := &pgx.Batch{}
+	var rebuild []string
 	for _, typ := range fhir.Types {
-		rebuild := false
 		var codes []string
+		changed := false
 		for _, p := range search.Params(typ) {
 			codes = append(codes, p.Code)
 			old := saved[typ+"."+p.Code]
 			if old.id != 0 && old.definition == definition(p) && old.status == "active" {
 				continue
 			}
-			rebuild = true
-			_, err := conn.Exec(ctx, `
+			changed = true
+			batch.Queue(`
 				INSERT INTO search_param (res_type, code, kind, expression, promoted_as, expands_to, status)
 				VALUES ($1, $2, $3, $4, nullif($5, ''), $6, 'building')
 				ON CONFLICT (res_type, code) DO UPDATE SET kind = excluded.kind, expression = excluded.expression,
 					promoted_as = excluded.promoted_as, expands_to = excluded.expands_to, status = 'building'`,
 				typ, p.Code, string(p.Kind), p.Expression(), string(p.Promoted), p.Expands)
-			if err != nil {
-				return err
-			}
 		}
-		if _, err := conn.Exec(ctx, `UPDATE search_param SET status = 'retired' WHERE res_type = $1 AND code <> ALL($2)`, typ, codes); err != nil {
-			return err
+		batch.Queue(`UPDATE search_param SET status = 'retired' WHERE res_type = $1 AND code <> ALL($2)`, typ, codes)
+		if changed {
+			rebuild = append(rebuild, typ)
 		}
-		if !rebuild {
-			continue
-		}
+	}
+	if err := conn.SendBatch(ctx, batch).Close(); err != nil {
+		return err
+	}
+	for _, typ := range rebuild {
 		n, err := reindex(ctx, conn, typ, publicURL)
 		if err != nil {
 			return fmt.Errorf("index %s: %w", typ, err)
 		}
-		if _, err := conn.Exec(ctx, `UPDATE search_param SET status = 'active' WHERE res_type = $1 AND status = 'building'`, typ); err != nil {
-			return err
+		if n > 0 {
+			report(fmt.Sprintf("indexed %d %s records for search", n, typ))
 		}
-		report(fmt.Sprintf("indexed %d %s records for search", n, typ))
 	}
-	return nil
+	_, err = conn.Exec(ctx, `UPDATE search_param SET status = 'active' WHERE status = 'building'`)
+	return err
 }
 
 // reindex works in small transactions, so it can be stopped and run again.

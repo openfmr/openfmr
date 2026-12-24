@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 )
 
 // Issue is one problem in a resource. It says where, but never repeats the value.
@@ -20,21 +19,32 @@ type Issue struct {
 
 const maxIssues = 20
 
-// Validate checks that a resource uses only known elements, with the right types.
-// It does not check profiles or terminology.
+// Validate checks a resource against the official FHIR definitions: its elements and their types,
+// required elements, required value sets, the types references may point to, and the rules
+// that FHIR calls invariants. It does not check profiles or other code systems.
 func Validate(resourceType string, o Object) []Issue {
-	if o["resourceType"] != resourceType {
+	if o["resourceType"] != resourceType || !IsResource(resourceType) {
 		return []Issue{{"resourceType", "must be " + resourceType}}
 	}
-	v := &validator{}
-	v.object(resourceType, resourceType, o)
+	steps := maxSteps
+	v := &validator{steps: &steps}
+	v.resource(resourceType, resourceType, o)
 	if len(v.issues) > maxIssues {
 		v.issues = v.issues[:maxIssues]
 	}
 	return v.issues
 }
 
-type validator struct{ issues []Issue }
+type validator struct {
+	issues []Issue
+	steps  *int
+
+	// The resource being checked. Each resource in a Bundle is checked on its own,
+	// but a contained resource is part of the one around it.
+	scope    *scope
+	current  Item            // the resource or contained resource
+	internal map[string]bool // references inside the resource, such as "#org"
+}
 
 func (v *validator) add(path, message string) {
 	if len(v.issues) <= maxIssues {
@@ -42,15 +52,55 @@ func (v *validator) add(path, message string) {
 	}
 }
 
+func (v *validator) resource(path, typ string, o Object) {
+	outer := *v
+	v.scope = newScope(typ, o)
+	v.current, v.internal = v.scope.item, map[string]bool{}
+	v.object(path, typ, o)
+
+	list, _ := o["contained"].([]any)
+	for i, c := range list {
+		c, _ := c.(Object)
+		at := fmt.Sprintf("%s.contained[%d]", path, i)
+		if id, ok := c["id"].(string); !ok {
+			v.add(at+".id", "is required, so that the resource around it can refer to it")
+		} else if !v.internal["#"+id] && !refersToOuter(c) {
+			v.add(at, "nothing refers to this contained resource")
+		}
+	}
+	v.scope, v.current, v.internal = outer.scope, outer.current, outer.internal
+}
+
+// refersToOuter reports whether a contained resource refers to the one around it.
+func refersToOuter(value any) bool {
+	switch value := value.(type) {
+	case []any:
+		return slices.ContainsFunc(value, refersToOuter)
+	case Object:
+		if value["reference"] == "#" {
+			return true
+		}
+		for _, item := range value {
+			if refersToOuter(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (v *validator) object(path, typ string, o Object) {
+	before := len(v.issues)
+	d := definitions[typ]
+	names := make([]string, 0, len(o))
+	for name := range o {
+		if name != "resourceType" || !isA(typ, "Resource") {
+			names = append(names, name)
+		}
+	}
 	if len(o) == 0 {
 		v.add(path, "must not be empty")
 		return
-	}
-	elements := definitions[typ]
-	names := make([]string, 0, len(o))
-	for name := range o {
-		names = append(names, name)
 	}
 	slices.Sort(names) // so that errors come in the same order every time
 
@@ -58,14 +108,14 @@ func (v *validator) object(path, typ string, o Object) {
 		at := path + "." + name
 		// "_birthDate" holds the id and extensions of the simple value "birthDate".
 		if base, ok := strings.CutPrefix(name, "_"); ok {
-			if e, known := elements[base]; known && primitives[e.typ] != nil && base != "resourceType" {
+			if e := d.elements[base]; e != nil && primitives[e.typ] != nil {
 				v.siblings(at, e, o[name], o[base])
 				continue
 			}
 		}
-		e, known := elements[name]
-		if !known {
-			v.add(printable(at), "is not an element the server knows")
+		e := d.elements[name]
+		if e == nil {
+			v.add(printable(at), "is not an element of "+typ)
 			continue
 		}
 		if !e.repeats {
@@ -86,61 +136,150 @@ func (v *validator) object(path, typ string, o Object) {
 		}
 	}
 
-	for name, e := range elements {
-		if e.required && o[name] == nil && o["_"+name] == nil {
-			v.add(path+"."+name, "is required")
+	has := func(name string) bool { return o[name] != nil || o["_"+name] != nil }
+	var missing []string
+	for name, e := range d.elements {
+		if e.required && !has(name) {
+			missing = append(missing, name)
 		}
 	}
-	for _, prefix := range choices[typ] {
-		var used []string
-		for _, name := range names {
-			rest, ok := strings.CutPrefix(strings.TrimPrefix(name, "_"), prefix)
-			if ok && rest != "" && unicode.IsUpper(rune(rest[0])) && !slices.Contains(used, rest) {
-				used = append(used, rest)
+	for choice, options := range d.choices {
+		used := 0
+		for _, name := range options {
+			if has(name) {
+				used++
 			}
 		}
-		if len(used) > 1 {
-			v.add(path+"."+prefix+"[x]", "only one type is allowed")
+		if used > 1 {
+			v.add(path+"."+choice+"[x]", "only one type is allowed")
+		} else if used == 0 && slices.Contains(d.required, choice) {
+			missing = append(missing, choice+"[x]")
 		}
-		if typ == "Extension" && (len(used) > 0) == (o["extension"] != nil) {
-			v.add(path, "an extension must have either a value or nested extensions")
+	}
+	slices.Sort(missing)
+	for _, name := range missing {
+		v.add(path+"."+name, "is required")
+	}
+	if len(v.issues) == before { // otherwise the rules would only repeat the problem
+		v.rules(path, d.rules, Item{Type: typ, Value: o})
+	}
+}
+
+func (v *validator) rules(path string, rules []*rule, focus Item) {
+	c := &context{root: v.scope, resource: v.current, steps: v.steps}
+	for _, r := range rules {
+		if o, _ := focus.Value.(Object); r.needs != "" && o[r.needs] == nil {
+			continue
+		}
+		found, err := r.expression.run(c, focus)
+		if err != nil {
+			v.add(path, err.Error())
+			return
+		}
+		// When a rule can't be decided, such as comparing 2026 with 2026-03, the resource is not refused.
+		if yes, known := truth(found); known && !yes {
+			v.add(path, r.human+" ("+r.key+")")
 		}
 	}
 }
 
-func (v *validator) value(path string, e element, value any) {
+func (v *validator) value(path string, e *element, value any) {
+	before := len(v.issues)
 	if check := primitives[e.typ]; check != nil {
 		if message := check(value); message != "" {
 			v.add(path, message)
-		} else if s, _ := value.(string); e.codes != nil && !slices.Contains(e.codes, s) {
-			v.add(path, "must be one of: "+strings.Join(e.codes, ", "))
+			return
+		}
+		if s, ok := value.(string); ok {
+			if e.values != nil && !e.values.any[s] {
+				v.add(path, e.values.message())
+			}
+			if strings.HasPrefix(s, "#") && isA(e.typ, "uri") {
+				v.internal[s] = true
+			}
+		}
+		if len(e.rules) > 0 && len(v.issues) == before {
+			v.rules(path, e.rules, Item{Type: e.typ, Value: value})
 		}
 		return
 	}
 	o, ok := value.(Object)
-	switch {
-	case !ok:
+	if !ok {
 		v.add(path, "must be an object")
-	case e.typ == "Resource":
-		if s, ok := o["resourceType"].(string); !ok || s == "" {
-			v.add(path+".resourceType", "is required")
+		return
+	}
+	if e.typ == "Resource" {
+		typ, _ := o["resourceType"].(string)
+		switch {
+		case !IsResource(typ):
+			v.add(path+".resourceType", "must be a FHIR resource type")
+		case strings.HasSuffix(strings.TrimRight(path, "[]0123456789"), ".contained"):
+			outer := v.current
+			v.current = Item{Type: typ, Value: o}
+			v.object(path, typ, o)
+			v.current = outer
+		default:
+			v.resource(path, typ, o)
 		}
-		if text, ok := o["text"]; ok {
-			v.value(path+".text", element{typ: "Narrative"}, text)
+		return
+	}
+	v.object(path, e.typ, o)
+	if len(v.issues) > before {
+		return
+	}
+	if e.typ == "Reference" {
+		v.reference(path, e, o)
+	}
+	if e.values != nil && !e.values.hasConcept(e.typ, o) {
+		v.add(path, e.values.message())
+	}
+	v.rules(path, e.rules, Item{Type: e.typ, Value: o})
+}
+
+func (v *validator) reference(path string, e *element, o Object) {
+	s, _ := o["reference"].(string)
+	typ := ReferenceType(s)
+	if id, ok := strings.CutPrefix(s, "#"); ok && id != "" {
+		v.internal[s] = true
+		c := v.scope.contained[id]
+		if c == nil {
+			v.add(path, "there is no contained resource with this id")
+			return
 		}
-	case e.typ == "Any":
-		if len(o) == 0 {
-			v.add(path, "must not be empty")
+		if typ, _ = c["resourceType"].(string); !IsResource(typ) {
+			return // reported where the contained resource is
 		}
-	default:
-		v.object(path, e.typ, o)
+	}
+	if typ != "" && len(e.targets) > 0 && !slices.ContainsFunc(e.targets, func(t string) bool { return isA(typ, t) }) {
+		v.add(path, "must refer to: "+strings.Join(e.targets, ", "))
 	}
 }
 
+// hasConcept reports whether a Coding, CodeableConcept or similar has a code from the set.
+func (s *valueSet) hasConcept(typ string, o Object) bool {
+	if typ != "CodeableConcept" {
+		system, _ := o["system"].(string)
+		code, _ := o["code"].(string)
+		return s.has(system, code)
+	}
+	list, _ := o["coding"].([]any)
+	return slices.ContainsFunc(list, func(c any) bool {
+		coding, ok := c.(Object)
+		return ok && s.hasConcept("Coding", coding)
+	})
+}
+
+func (s *valueSet) message() string {
+	if len(s.list) <= 15 {
+		return "must be one of: " + strings.Join(s.list, ", ")
+	}
+	return "must be a code from the FHIR value set " + s.name
+}
+
 // siblings checks an element such as _birthDate, or a list such as _given.
-func (v *validator) siblings(path string, e element, value, base any) {
+func (v *validator) siblings(path string, e *element, value, base any) {
 	if !e.repeats {
-		v.value(path, element{typ: "Element"}, value)
+		v.value(path, &element{typ: "Element"}, value)
 		return
 	}
 	list, ok := value.([]any)
@@ -151,7 +290,7 @@ func (v *validator) siblings(path string, e element, value, base any) {
 	}
 	for i, item := range list {
 		if item != nil {
-			v.value(fmt.Sprintf("%s[%d]", path, i), element{typ: "Element"}, item)
+			v.value(fmt.Sprintf("%s[%d]", path, i), &element{typ: "Element"}, item)
 		} else if base == nil {
 			v.add(fmt.Sprintf("%s[%d]", path, i), "must not be null")
 		}
