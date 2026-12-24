@@ -362,6 +362,8 @@ GRANT SELECT, INSERT, DELETE ON resource_extra_code, resource_compartment, idx_t
     idx_string, idx_date, idx_quantity, idx_reference, idx_uri TO openfmr_app;
 ```
 
+Later migrations add indexes, and the tables described under "Access inside a tenant".
+
 `tenant` and `tenant_issuer` have no RLS because the server reads them before it knows the tenant. They must never hold patient data or secrets.
 
 ## How the main operations work
@@ -502,12 +504,50 @@ RLS separates tenants. Rules inside a tenant, such as "this app may read only th
 - Filtering happens in SQL, never after fetching, so counts and paging stay correct.
 - With no matching policy, access is denied.
 
-The policy format gets its own design document.
+### What the first version does
+
+A caller either reaches **every patient** or is **limited** to a set of patients. How to set this up is in the [guide](../guide/access.md). Finer policies, such as by care team, department or purpose, get their own design document.
+
+**Where the set comes from.** One answer covers a whole request:
+
+1. If the tenant has an entry for the caller in `access_user`, it decides: every patient, or those in `access_patient`.
+2. Otherwise the token decides. With only `system/` or `patient/` scopes there is no further limit here. With any `user/` scope, `tenant_issuer.all_patients` decides: every patient, or no access.
+3. If the token has any `patient/` scope, only the patient in its claim is left of that set. No patient left means no access.
+
+| Choice | Why |
+|---|---|
+| A list of patients per user, changed with a command | The smallest thing that is exact and easy to check. Care teams and departments can later fill the same table |
+| Lists are not FHIR resources, such as Group | Otherwise everybody who may edit clinical records could change who sees them |
+| A new login server's users reach nobody (`all_patients` is false) | A forgotten setting must not open the whole tenant. Existing ones keep `true`, because that is what they were given |
+| An entry also limits `system/` and `patient/` scopes | A limited user can't get around the list with another kind of token |
+| Entries are never removed, only emptied | Removing one could give the user more than before |
+| The narrowest scope decides for the whole token. SMART would add the scopes up | One rule per request is easy to understand and check. The cost: an app that wants both kinds of access needs two tokens |
+
+**Which records are in the set.** `resource_compartment` holds the patients that a record belongs to.
+
+| Record | A limited caller | Why |
+|---|---|---|
+| All of its patients are in the set | Reads and writes | |
+| Only some of them are | Sees nothing | SMART would show it, but it is also the other patient's record |
+| No patient, and a type in the `shared` list in `store/access.go`: staff, places, medicines and code lists | Reads | Records are hard to use without the names of doctors and medicines. None of these types has a search parameter that points to a patient, which a test checks |
+| No patient, any other type | Sees nothing | It may be about a patient in a way that FHIR's rules don't show, such as Task, Device, Bundle or Binary |
+
+**Old versions.** `resource_version.patients` holds the patients each version belonged to. It never changes. A deletion gets the patients of the version before it, so callers who could see the record get `410`. A limited caller must be able to see the current version, and then gets only versions that belonged to their patients. If a record was moved because it was saved for the wrong patient, neither side should read about the other. The column is empty for versions older than the one that was current when it was added, and those stay hidden.
+
+**Writing.** A record must be in the set both before and after a change. A limited caller can't create a record with `PUT`, because a hidden record with the same id would have to give a different answer. The check runs before waiting for the lock on a record, and again after, because the record may have moved in between.
+
+**Hidden and missing look the same**: status, text and headers. Only the audit record says `denied` for one and `error` for the other. Two things can still give something away:
+
+- Version numbers. The first version somebody sees may be number 3.
+- Time. A search may take a little longer when hidden records match its conditions. Single records take the same steps whether hidden or missing, but not exactly the same time.
+
+**In SQL.** `builder.access` adds the condition to every place where a search finds records: each branch of the main query, the count, both ways of following links, and included records. It asks whether all patients of the record are in the set. Sets of up to 1,000 patients are sent as a list, and PostgreSQL may start from their records, so the time grows with the number of records that these patients have. Larger ones are checked in `access_patient` for each record, like linked records. Callers without a limit get exactly the same SQL as before. Their entry is looked up in the same round trip that sets the tenant.
 
 ## Audit
 
 - Successful reads and writes are audited in the request's own transaction. If the audit insert fails, the request fails.
 - Denied and failed requests are audited in a separate transaction, because their own is rolled back.
+- Asking for a record that is hidden from the caller is recorded as `denied`, although the answer is `404`. Changes to who may reach which patients are recorded too.
 - Requests that fail before a tenant is known go to the security log, without tokens or patient data.
 - Searches record the query, and the patients returned in `audit_patient`. **Audit rows are therefore patient data** and need the same protection.
 - The server cannot change audit rows, but a database administrator can. For tamper evidence, production systems should also stream audit records to separate write-once storage.
@@ -581,6 +621,7 @@ The large tables other than audit are not partitioned at first. Their keys start
 11. After any mix of writes, `resource` matches the latest row in `resource_version`.
 12. Every version ever written can still be decompressed after a dictionary is added.
 13. A write that refers to a missing local Patient is rejected.
+14. Searches by a limited caller return the same results as if the hidden records did not exist, and every operation answers the same for a hidden record as for a missing one.
 
 These run against real PostgreSQL, not mocks. Performance targets will be set after a baseline with synthetic data. Any public comparison with another FHIR server must test the real product on the same hardware, with a method others can repeat, and only where its licence allows publishing results.
 
