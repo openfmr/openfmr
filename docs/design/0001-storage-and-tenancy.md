@@ -10,8 +10,8 @@ These choices come first because they are the hardest to change once real data e
 
 1. **One PostgreSQL database is the only required dependency.** No separate search engine, queue or cache.
 2. **Tenants share tables.** Every tenant-owned row carries a `tenant_id`, and PostgreSQL row-level security (RLS) enforces it even if our own query forgets to.
-3. **Every version of a resource is an immutable row.** A small "head" row points to the current version.
-4. **Search uses typed index tables**, filled in the same transaction as the write. Search is never stale.
+3. **Every version of a resource is an immutable row.** A separate `resource` row holds a copy of the current version, so reads and searches fetch one row.
+4. **The most common searches use columns on that row; every other search uses typed index tables.** Both are filled in the same transaction as the write, so search is never stale.
 5. **No audit record, no access.** The audit record commits before the response is sent.
 
 ## Usable from any language
@@ -24,9 +24,27 @@ The engine must serve every application, whatever it is written in.
 - **The admin console is HTML rendered by the Go server** and embedded in the binary, with JavaScript only where a page truly needs it.
 - **Setup uses the `openfmr` command**, not an npm package.
 
+## Usable in any country
+
+The engine contains no country-specific rules. Each deployment or tenant supplies its own through configuration or standard FHIR packages.
+
+| Varies by country | How it is supplied |
+|---|---|
+| National profiles and required fields | FHIR Implementation Guide packages |
+| Patient and facility identifiers | FHIR `identifier.system` values; no national ID format is built in |
+| Code systems | External terminology server |
+| Audit and record retention, erasure rules | Settings per tenant, with no legal default assumed |
+| Data residency | The operator chooses where the database runs; a tenant can have its own |
+| Time zone | Setting per tenant |
+| Languages and scripts | Unicode throughout; search must be tested with several scripts |
+
+Dates in the API are always Gregorian, as FHIR requires. Applications can display local calendars.
+
+OpenFMR provides the controls, but **each operator is responsible for meeting its own country's laws**.
+
 ## Goals and non-goals
 
-**Goals:** no cross-tenant access, no lost updates, complete history, search that is correct immediately after a write, and a schema that a small team can understand.
+**Goals:** no cross-tenant access, no lost updates, complete history, search that is correct immediately after a write, common searches that are fast without tuning, and a schema that a small team can understand.
 
 **Not covered here:** the login server, profile validation, terminology, subscriptions and bulk export. The schema leaves room for them. Only FHIR R4 is supported at first.
 
@@ -113,11 +131,12 @@ CREATE TABLE search_param (
     code        text NOT NULL,
     kind        text NOT NULL,
     expression  text NOT NULL,
+    promoted_as text CHECK (promoted_as IN ('patient', 'code', 'date', 'value')),
     status      text NOT NULL DEFAULT 'building' CHECK (status IN ('building', 'active', 'retired')),
     UNIQUE (res_type, code)
 );
 
--- Head row: identity and current state of a resource. No content.
+-- Current state of a resource, with its most-searched values in the s_ columns.
 CREATE TABLE resource (
     tenant_id    uuid        NOT NULL REFERENCES tenant,
     rid          bigint      GENERATED ALWAYS AS IDENTITY,
@@ -126,9 +145,31 @@ CREATE TABLE resource (
     version_id   bigint      NOT NULL CHECK (version_id > 0),
     last_updated timestamptz NOT NULL,
     deleted      boolean     NOT NULL DEFAULT false,
+    content      jsonb,
+    s_patient    text COLLATE "C",
+    s_system     text COLLATE "C",
+    s_code       text COLLATE "C",
+    s_start      timestamptz,
+    s_end        timestamptz,
+    s_wide       boolean     NOT NULL DEFAULT false, -- the date range is longer than two days
+    s_low        float8,                             -- rounded down from idx_quantity.low
+    s_high       float8,                             -- rounded up from idx_quantity.high
     PRIMARY KEY (tenant_id, rid),
-    UNIQUE (tenant_id, res_type, id)
+    UNIQUE (tenant_id, res_type, id),
+    CHECK (deleted = (content IS NULL)),
+    CHECK ((s_start IS NULL) = (s_end IS NULL) AND s_start <= s_end),
+    CHECK ((s_low IS NULL) = (s_high IS NULL) AND s_low <= s_high)
 );
+CREATE INDEX resource_patient_code ON resource
+    (tenant_id, res_type, s_patient, s_code, s_end DESC NULLS LAST, rid DESC)
+    WHERE s_patient IS NOT NULL AND s_code IS NOT NULL;
+CREATE INDEX resource_patient ON resource
+    (tenant_id, res_type, s_patient, s_end DESC NULLS LAST, rid DESC)
+    WHERE s_patient IS NOT NULL;
+CREATE INDEX resource_code ON resource
+    (tenant_id, res_type, s_code, s_end DESC NULLS LAST, rid DESC)
+    INCLUDE (s_system, s_low, s_high) WHERE s_code IS NOT NULL;
+CREATE INDEX resource_code_wide ON resource (tenant_id, res_type, s_code) WHERE s_wide;
 CREATE INDEX resource_recent ON resource (tenant_id, res_type, last_updated DESC, rid DESC)
     WHERE NOT deleted;
 
@@ -148,6 +189,21 @@ CREATE TABLE resource_version (
 );
 CREATE INDEX resource_version_history ON resource_version (tenant_id, res_type, last_updated DESC);
 CREATE INDEX resource_version_feed    ON resource_version (tenant_id, txid);
+
+-- Second and later codings of a promoted code. The first is in resource.s_code.
+CREATE TABLE resource_extra_code (
+    tenant_id uuid NOT NULL, rid bigint NOT NULL, res_type text NOT NULL,
+    system text COLLATE "C" NOT NULL DEFAULT '', code text COLLATE "C" NOT NULL,
+    s_patient text COLLATE "C", s_end timestamptz, s_wide boolean NOT NULL DEFAULT false,
+    PRIMARY KEY (tenant_id, rid, code, system),
+    FOREIGN KEY (tenant_id, rid) REFERENCES resource ON DELETE CASCADE
+);
+CREATE INDEX resource_extra_code_patient ON resource_extra_code
+    (tenant_id, res_type, s_patient, code, s_end DESC NULLS LAST, rid DESC)
+    WHERE s_patient IS NOT NULL;
+CREATE INDEX resource_extra_code_find ON resource_extra_code
+    (tenant_id, res_type, code, s_end DESC NULLS LAST, rid DESC);
+CREATE INDEX resource_extra_code_wide ON resource_extra_code (tenant_id, res_type, code) WHERE s_wide;
 
 -- Which patients a resource belongs to. Used for patient-level access and $everything.
 CREATE TABLE resource_compartment (
@@ -183,13 +239,16 @@ CREATE INDEX idx_date_low  ON idx_date (tenant_id, param_id, low, rid);
 CREATE INDEX idx_date_high ON idx_date (tenant_id, param_id, high, rid);
 
 -- Numbers and quantities. Plain numbers leave system and code empty.
+-- low and high are rounded outwards for the index; the exact values decide the match.
 CREATE TABLE idx_quantity (
     tenant_id uuid NOT NULL, rid bigint NOT NULL, param_id int NOT NULL REFERENCES search_param,
     system text NOT NULL DEFAULT '', code text NOT NULL DEFAULT '',
-    low numeric NOT NULL, high numeric NOT NULL, CHECK (low <= high),
+    low float8 NOT NULL, high float8 NOT NULL, CHECK (low <= high),
+    exact_low numeric NOT NULL, exact_high numeric NOT NULL, CHECK (exact_low <= exact_high),
     FOREIGN KEY (tenant_id, rid) REFERENCES resource ON DELETE CASCADE
 );
-CREATE INDEX idx_quantity_find ON idx_quantity (tenant_id, param_id, code, low, rid);
+CREATE INDEX idx_quantity_low  ON idx_quantity (tenant_id, param_id, code, low, rid);
+CREATE INDEX idx_quantity_high ON idx_quantity (tenant_id, param_id, code, high, rid);
 
 -- Local references set target_type and target_id. External ones set only target_url.
 CREATE TABLE idx_reference (
@@ -218,7 +277,7 @@ CREATE INDEX idx_quantity_rid  ON idx_quantity  (tenant_id, rid);
 CREATE INDEX idx_reference_rid ON idx_reference (tenant_id, rid);
 CREATE INDEX idx_uri_rid       ON idx_uri       (tenant_id, rid);
 
--- Insert-only for the server. Monthly partitions make retention cheap.
+-- Insert-only for the server. Partitioned by month; see Audit for retention.
 CREATE TABLE audit_event (
     tenant_id   uuid        NOT NULL,
     audit_id    uuid        NOT NULL DEFAULT gen_random_uuid(),
@@ -233,20 +292,29 @@ CREATE TABLE audit_event (
     res_type    text,
     res_id      text,
     version_id  bigint,
-    patient_ids text[]      NOT NULL DEFAULT '{}',
     query       text,
     PRIMARY KEY (tenant_id, occurred_at, audit_id)
 ) PARTITION BY RANGE (occurred_at);
 CREATE TABLE audit_event_default PARTITION OF audit_event DEFAULT;
-CREATE INDEX audit_event_patient ON audit_event USING gin (patient_ids);
+
+-- Which patients an audit record concerns. Answers "who accessed this patient?"
+CREATE TABLE audit_patient (
+    tenant_id   uuid        NOT NULL,
+    patient_id  text        NOT NULL,
+    occurred_at timestamptz NOT NULL,
+    audit_id    uuid        NOT NULL,
+    PRIMARY KEY (tenant_id, patient_id, occurred_at, audit_id)
+) PARTITION BY RANGE (occurred_at);
+CREATE TABLE audit_patient_default PARTITION OF audit_patient DEFAULT;
 
 -- The same isolation rule on every tenant table.
 DO $$
 DECLARE t text;
 BEGIN
     FOREACH t IN ARRAY ARRAY[
-        'resource', 'resource_version', 'resource_compartment', 'idx_token', 'idx_string',
-        'idx_date', 'idx_quantity', 'idx_reference', 'idx_uri', 'audit_event']
+        'resource', 'resource_extra_code', 'resource_version', 'resource_compartment',
+        'idx_token', 'idx_string', 'idx_date', 'idx_quantity', 'idx_reference', 'idx_uri',
+        'audit_event', 'audit_patient']
     LOOP
         EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
@@ -260,10 +328,11 @@ END $$;
 -- because RLS on a parent does not apply to queries that name a partition.
 GRANT SELECT ON tenant, tenant_issuer, search_param TO openfmr_app;
 GRANT SELECT, INSERT ON resource TO openfmr_app;
-GRANT UPDATE (version_id, last_updated, deleted) ON resource TO openfmr_app;
-GRANT SELECT, INSERT ON resource_version, audit_event TO openfmr_app;
-GRANT SELECT, INSERT, DELETE ON resource_compartment, idx_token, idx_string,
-    idx_date, idx_quantity, idx_reference, idx_uri TO openfmr_app;
+GRANT UPDATE (version_id, last_updated, deleted, content, s_patient, s_system, s_code,
+    s_start, s_end, s_wide, s_low, s_high) ON resource TO openfmr_app;
+GRANT SELECT, INSERT ON resource_version, audit_event, audit_patient TO openfmr_app;
+GRANT SELECT, INSERT, DELETE ON resource_extra_code, resource_compartment, idx_token,
+    idx_string, idx_date, idx_quantity, idx_reference, idx_uri TO openfmr_app;
 ```
 
 `tenant` and `tenant_issuer` have no RLS because the server reads them before it knows the tenant. They must never hold patient data or secrets.
@@ -274,11 +343,11 @@ GRANT SELECT, INSERT, DELETE ON resource_compartment, idx_token, idx_string,
 
 All in one transaction:
 
-1. Insert the head row, or lock the existing one with `SELECT ... FOR UPDATE`.
+1. Insert the `resource` row, or lock the existing one with `SELECT ... FOR UPDATE`.
 2. If the client sent `If-Match` and the version differs, stop with `412 Precondition Failed`.
 3. Insert the new row in `resource_version`.
-4. Update the head row.
-5. Replace the resource's index and compartment rows.
+4. Update the `resource` row: content, version and search columns.
+5. Replace the resource's extra-code, index and compartment rows.
 6. Insert the audit record and commit.
 
 The row lock puts concurrent writers in order, so each one gets its own version. To avoid silently overwriting someone else's change, clients must send `If-Match`. Each tenant can make it mandatory for updates, and our examples always send it.
@@ -287,21 +356,68 @@ New resources get UUIDv7 ids. They keep index inserts close together but reveal 
 
 ### Read, delete and history
 
-- **Read:** find the head row, then fetch its current version by primary key.
-- **Delete:** add a version with no content, mark the head deleted, and remove its index rows. Later reads return `410 Gone`; history stays.
-- **Legal erasure:** a separate, audited operation run as `openfmr_owner`. Deleting the head row removes every version and index row. Backups keep the data until they expire, so the retention period must be documented.
+- **Read:** one lookup in `resource`. Reading an old version is one lookup in `resource_version`.
+- **Delete:** add a version with no content, mark the `resource` row deleted, clear its content and search columns, and remove its extra-code, index and compartment rows. Later reads return `410 Gone`; history stays.
+- **Legal erasure:** a separate, audited operation run as `openfmr_owner`. Deleting the `resource` row removes every version and index row. Backups keep the data until they expire, so the retention period must be documented.
 
 ### Search
 
-Each search condition becomes an `EXISTS` query on one index table, joined to `resource`. Rules that are easy to get wrong:
+There are two paths, and an application never needs to know which one ran.
+
+**1. Promoted columns, for the most common searches.** For each resource type, `search_param.promoted_as` names the parameters stored in the `s_` columns. For `Observation`: `patient` and `subject`, `code`, `date` and `value-quantity`. One index lookup then finds the results already in order, with their content in the same row.
+
+**2. Index tables, for everything else.** Each condition becomes an `EXISTS` query on one index table. This path is slower for large results but means every active parameter is indexed without tuning.
+
+One column can't hold every value FHIR allows, so these cases need care. Getting one wrong means **missing results**, not slow ones:
+
+| Case | Where it is found |
+|---|---|
+| Several codings | The first in `s_code`, the rest in `resource_extra_code`. A code search reads both, merges them in order and removes duplicates |
+| Date ranges longer than two days | Marked `s_wide`. A code search with an upper date limit reads these rows separately, because `s_end` can be long after the limit |
+| Quantities | `s_low` and `s_high` only narrow the search. The exact value and unit are checked in `idx_quantity` |
+| References to something other than a local Patient | `idx_reference` |
+| Parameters whose path can give several values, other than codes | Never promoted |
+
+Patient, code and ordinary date values stored in promoted columns are not repeated in the index tables, so chained and `_has` searches must use the promoted columns too. Quantities are stored in both.
+
+#### Index conditions must be leakproof
+
+With RLS on, PostgreSQL uses an index condition only if its operator is marked **leakproof**. Otherwise it may read every row the tenant has, without any error.
+
+| Safe for indexes | Not safe |
+|---|---|
+| `=`, `<`, `>` on `text` (with the `C` collation), `timestamptz`, `float8`, `bigint`, `uuid` | Any comparison on `numeric`; `LIKE`; `@>` on `jsonb` and arrays |
+
+This is why quantities are indexed as `float8`, name prefixes use a range (`norm >= 'smi' AND norm < 'smj'`) instead of `LIKE`, and audit patients have their own table instead of an array.
+
+#### Why this design
+
+An earlier draft kept content out of `resource` and used only index tables. We compared it with alternatives on PostgreSQL 18, using 1 million synthetic Observations. The table shows the median number of 8 kB pages read per search:
+
+| Search | One combined index table | Hand-tuned JSONB indexes | Promoted columns |
+|---|---|---|---|
+| One patient and code, latest 20 | 12 | 4 | 4 |
+| One patient, latest 50 | 157 | 23 | 23 |
+| Common code, latest 20 | 186 | 23 | 23 |
+| Common code in one month | 164 | 23 | 23 |
+| Common code, high value | 225 | 2744 | 2168 |
+
+The original draft was slower still: 180 to 340 ms at the median for the last three searches. Promoted columns match hand-tuned JSONB on the common searches. High-value searches read many pages, so they may later justify their own index.
+
+**Limits of this test:** database queries only, on one busy laptop, with one tenant and one code per resource. It used a simpler promoted table than the schema above. Write speed for this design has not been measured. **No other FHIR server was tested, so this does not show that OpenFMR is faster than any product.**
+
+**Check of the schema above:** on PostgreSQL 16 and 18, with RLS on and 200,000 synthetic Observations, 360 generated searches returned the same results as checking the JSON directly. The data included second codings, long and missing dates, and `<` and `>` quantities. Each search type used its indexes. Handling these cases correctly has a cost: with a second coding on about 40% of resources, sample searches for a common code read 88 pages, or 345 when limited to one month. Reducing that is the next search improvement to make.
+
+#### Rules that are easy to get wrong
 
 - **Dates** are stored as ranges: `2026-03` means the whole month. Values without a time zone use the tenant's. Open-ended periods use `infinity`.
-- **Numbers** keep their implied precision: `5.4` covers 5.35 to 5.45.
+- **Numbers** in a search keep their implied precision: `5.4` covers 5.35 to 5.45. A stored result such as `<5` is a range with no lower limit.
 - **Strings** are lower-cased with accents removed for matching. **Remove accents only from Latin, Greek and Cyrillic letters:** in Devanagari and similar scripts, those marks are vowels, and removing them changes the word.
 - **Long values:** `norm` is cut to 256 characters, and longer searches are checked against `exact`. Very long tokens and URIs would exceed the index row limit, so the server rejects them with a clear error.
+- **Undated resources** sort last, and cursors must be able to continue into them.
 - **Paging** uses a signed cursor tied to the tenant, user and query, not `OFFSET`. Totals are only calculated when asked for.
 
-A new search parameter stays in `building` until existing resources are indexed. Searching on it before then returns an error, not incomplete results.
+A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. Searching on it before then returns an error, not incomplete results.
 
 ### Change feed
 
@@ -325,8 +441,10 @@ The policy format gets its own design document.
 - Successful reads and writes are audited in the request's own transaction. If the audit insert fails, the request fails.
 - Denied and failed requests are audited in a separate transaction, because their own is rolled back.
 - Requests that fail before a tenant is known go to the security log, without tokens or patient data.
-- Searches record the query and the patients returned. **Audit rows are therefore patient data** and need the same protection.
+- Searches record the query, and the patients returned in `audit_patient`. **Audit rows are therefore patient data** and need the same protection.
 - The server cannot change audit rows, but a database administrator can. For tamper evidence, production systems should also stream audit records to separate write-once storage.
+
+**Retention** is set per tenant. Tenants share the monthly partitions of `audit_event` and `audit_patient`, so a partition can only be dropped once it is past the longest retention period of any tenant in it. Rows for tenants with shorter periods are deleted earlier by a separate job running as `openfmr_owner`. Until a retention period is set, audit records are kept.
 
 A scheduled job creates monthly partitions ahead of time. The default partition catches anything it misses, and rows there should raise an alert.
 
@@ -342,8 +460,11 @@ PostgreSQL `jsonb` keeps decimal precision (`1.50` stays `1.50`), which FHIR req
 
 | Cost | Plan |
 |---|---|
-| Index tables will probably outgrow the resources themselves | Measure with synthetic data; let operators turn off unused parameters |
+| The current version is stored twice, in `resource` and `resource_version` | Accepted: history stays insert-only and reads stay fast. Measure before considering anything else |
+| Every update changes a large row and all its indexes | Measure write speed before the storage layer is merged |
+| Index tables can outgrow the resources themselves | Don't repeat promoted values; let operators turn off unused parameters |
 | Every update rewrites all index rows for that resource | Later, write only the differences |
+| Resources with several codings need extra rows | Measure with realistic data, where two or three codings are common |
 | Foreign keys slow down bulk loading | Keep them until measurements justify a change |
 | One audit row per request | Partitioning and a retention policy |
 | One large tenant can slow down others | Per-tenant rate limits and query timeouts; move it to its own database |
@@ -360,12 +481,14 @@ The large tables other than audit are not partitioned at first. Their keys start
 6. A failed audit insert rolls back the write.
 7. The change feed misses nothing when transactions commit out of order.
 8. Decimals survive a round trip unchanged.
+9. Every search returns the same results as a slow, simple check of the JSON itself, using generated data with several codings, long and missing dates, `<` and `>` quantities, and external references.
+10. As the server role with RLS on, every search type uses its index. This catches operators that are not leakproof.
+11. After any mix of writes, `resource` matches the latest row in `resource_version`.
 
-These run against real PostgreSQL, not mocks. Performance targets will be set after a baseline with synthetic data.
+These run against real PostgreSQL, not mocks. Performance targets will be set after a baseline with synthetic data. Any public comparison with another FHIR server must test the real product on the same hardware, with a method others can repeat, and only where its licence allows publishing results.
 
 ## Open questions
 
 1. **Who is the first user?** A hosted service needs strong multi-tenancy early. A single hospital needs simple installation, backup and offline operation first. The schema suits both, but the build order changes.
 2. **Which login server?** Proposal: accept tokens from any standard OpenID Connect provider, and include a development-only login that works only on localhost. Writing our own production login server would be a large security commitment.
-3. **Which country's rules apply first?** This sets audit retention, erasure and data residency requirements.
-4. **Minimum PostgreSQL version?** Proposal: 16.
+3. **Minimum PostgreSQL version?** Proposal: 16.
