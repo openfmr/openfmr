@@ -1,0 +1,71 @@
+# OpenFMR
+
+An open-source FHIR R4 server, secure by default. One Go program and PostgreSQL, for any country and any programming language.
+
+> **Early development. Do not use it with real patient data.**
+
+## Try it
+
+You need [Go](https://go.dev/dl/) 1.26 or newer, and Docker.
+
+```sh
+go run ./cmd/openfmr dev
+```
+
+In another terminal, get a token and save a patient:
+
+```sh
+TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+
+curl -i http://127.0.0.1:8080/demo/fhir/Patient \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","name":[{"family":"Example","given":["Asha"]}]}'
+```
+
+The answer includes the new id. Read the patient back at `/demo/fhir/Patient/{id}` with the same token. Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres && docker volume rm openfmr-dev-data`.
+
+## What works today
+
+- Patient: create, read, update, delete, old versions and history
+- Several tenants in one database, kept apart by the program and again by PostgreSQL
+- Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/` and `user/` scopes
+- An audit record for every request from an identified caller, saved before the answer is sent
+- Protection against overwriting someone else's change, with `If-Match`
+
+## What does not work yet
+
+- Search, other resource types, transactions, import and export
+- Checks against FHIR profiles and code lists
+- Limiting a user to some patients: a `user/` scope gives access to the **whole tenant**
+- Requiring `If-Match` on every update
+- Audit retention and backup tools
+
+**Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
+
+## Run it on a server
+
+Settings are environment variables. OpenFMR needs PostgreSQL 16 or newer.
+
+| Variable | Used by | Meaning |
+|---|---|---|
+| `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
+| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant` | Database address for the role `openfmr_owner` |
+| `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
+| `OPENFMR_PUBLIC_URL` | `serve` | The address clients use, such as `https://fhir.example.org` |
+| `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
+
+```sh
+openfmr migrate
+openfmr tenant create -slug clinic -name "City Clinic"
+openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
+openfmr serve
+```
+
+- Give `serve` only `OPENFMR_DATABASE_URL`, never the owner or superuser address.
+- The server speaks plain HTTP, so put a reverse proxy with HTTPS in front of it. Audit records then show the proxy's address as the source.
+- Run `openfmr migrate` with every update, and at least once a year: it also prepares the monthly audit tables.
+- `/livez` and `/readyz` are for health checks.
+
+## Develop
+
+`scripts/test.sh` runs every test against PostgreSQL 16 and 18. New to Go? Start with the [guide to the code](docs/guide/code-tour.md). The reasons behind the storage are in the [design document](docs/design/0001-storage-and-tenancy.md).
