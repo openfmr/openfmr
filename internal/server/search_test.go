@@ -29,8 +29,9 @@ type obs struct {
 	subject    string // such as Patient/p1, or empty
 	codes      []coding
 	components []coding
-	from, to   int // days since day; to is not included; none and forever are special
-	value      int // in tenths
+	measured   []int // the value of each component in tenths, or none
+	from, to   int   // days since day; to is not included; none and forever are special
+	value      int   // in tenths
 	comparator string
 	unit       string // empty when there is no value
 	status     string
@@ -57,6 +58,7 @@ func randomObs(r *rand.Rand, id string) obs {
 	for range r.IntN(3) {
 		// Never the same as one of the main codes: FHIR forbids that when there is a value.
 		o.components = append(o.components, pick(r, coding{"http://a", "c"}, coding{"http://c", "x"}, coding{"http://c", "y"}))
+		o.measured = append(o.measured, pick(r, none, 10, 50, 100))
 	}
 	switch r.IntN(6) {
 	case 0: // no date
@@ -102,8 +104,12 @@ func (o obs) json() string {
 		m["subject"] = map[string]any{"reference": o.subject}
 	}
 	var components []any
-	for _, c := range codings(o.components) {
-		components = append(components, map[string]any{"code": map[string]any{"coding": []any{c}}})
+	for i, c := range codings(o.components) {
+		component := map[string]any{"code": map[string]any{"coding": []any{c}}}
+		if o.measured[i] != none {
+			component["valueQuantity"] = map[string]any{"value": json.Number(tenths(o.measured[i])), "system": "http://units", "code": "mg"}
+		}
+		components = append(components, component)
 	}
 	if components != nil {
 		m["component"] = components
@@ -156,7 +162,7 @@ func has(list []coding, system *string, code string) bool {
 }
 
 func randomCondition(r *rand.Rand, all []obs) condition {
-	switch r.IntN(13) {
+	switch r.IntN(15) {
 	case 0, 1: // code
 		var texts []string
 		var tests []func(obs) bool
@@ -297,6 +303,34 @@ func randomCondition(r *rand.Rand, all []obs) condition {
 			}},
 			condition{"combo-code:not=" + c, func(o obs) bool { return !has(o.components, nil, c) && !has(o.codes, nil, c) }},
 		)
+	case 12, 13: // two values in one
+		var texts []string
+		var tests []func(obs) bool
+		name := pick(r, "code-value-quantity", "component-code-value-quantity", "combo-code-value-quantity")
+		for range pick(r, 1, 1, 2, 3) {
+			code := pick(r, "x", "y", "c")
+			system := pick(r, nil, nil, ptr("http://a"), ptr("http://c"), ptr("http://unused"))
+			n := pick(r, 0, 10, 50, 100)
+			text := code + "$gt" + tenths(n)
+			if system != nil {
+				text = *system + "|" + text
+			}
+			texts = append(texts, text)
+			tests = append(tests, func(o obs) bool {
+				if name != "component-code-value-quantity" && has(o.codes, system, code) && o.unit != "" && (o.value > n || o.comparator == ">") {
+					return true
+				}
+				for i, c := range o.components {
+					if name != "code-value-quantity" && has([]coding{c}, system, code) && o.measured[i] > n {
+						return true
+					}
+				}
+				return false
+			})
+		}
+		return condition{name + "=" + strings.Join(texts, ","), func(o obs) bool {
+			return slices.ContainsFunc(tests, func(f func(obs) bool) bool { return f(o) })
+		}}
 	default:
 		one, two := pick(r, all...), pick(r, all...)
 		return pick(r,
