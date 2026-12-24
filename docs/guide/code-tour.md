@@ -10,6 +10,7 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 | `internal/server` | Turns HTTP requests into actions, and results into answers |
 | `internal/auth` | Checks tokens and what they allow |
 | `internal/fhir` | Reads FHIR JSON and checks it |
+| `internal/search` | Knows the search parameters: reads their values from a record, and understands a search request |
 | `internal/store` | Reads and writes tenant data. The only package that does |
 | `internal/database` | Creates roles, tables and tenants. Never used while serving |
 | `internal/devlogin` | The login server for `openfmr dev` |
@@ -27,6 +28,17 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 5. `update` calls `Tx.Update` in `internal/store/resource.go`, which locks the record, compares versions, and saves the new one.
 6. The audit record is saved **in the same transaction**. If that fails, the update is undone.
 7. Only after the transaction is saved is the answer sent.
+
+## Follow one search
+
+`GET /clinic/fhir/Observation?patient=123&code=http://loinc.org|718-7` starts the same way. Then:
+
+1. `search.Parse` in `internal/search/query.go` turns the text into conditions. Anything it does not know is an error.
+2. `newBuilder` in `internal/store/searchsql.go` turns the conditions into SQL. Values are always sent separately, never written into the SQL.
+3. `page` in `internal/store/search.go` reads one page, plus one record to see whether there is another page.
+4. The audit record names every patient on the page.
+
+The values a search looks at are saved with each record by `index.go`. To add a search parameter, add a line to the list in `internal/search/param.go`. `openfmr migrate` then indexes the existing records. If you change how values are read from a record, raise `extractorVersion` in the same file.
 
 ## Go ideas you will meet
 

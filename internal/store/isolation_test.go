@@ -19,6 +19,9 @@ func open(t *testing.T) (s *Store, a, b Tenant) {
 	t.Helper()
 	urls := testdb.New(t)
 	owner := testdb.Connect(t, urls.Owner)
+	if err := PrepareSearch(t.Context(), owner, "", func(string) {}); err != nil {
+		t.Fatal(err)
+	}
 	for _, slug := range []string{"aa", "bb"} {
 		if err := database.CreateTenant(t.Context(), owner, slug, "Test "+slug); err != nil {
 			t.Fatal(err)
@@ -71,10 +74,6 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 	ctx := t.Context()
 	if a.id != 1 {
 		t.Fatalf("tenant a has id %d; oneRow expects 1", a.id)
-	}
-	owner := testdb.Connect(t, ownerURL(s))
-	if _, err := owner.Exec(ctx, `INSERT INTO search_param (res_type, code, kind, expression) VALUES ('Patient', 'x', 'token', 'x')`); err != nil {
-		t.Fatal(err)
 	}
 	err := s.InTenant(ctx, a, func(tx *Tx) error {
 		for _, sql := range oneRow {
@@ -226,6 +225,7 @@ func TestSuspendedTenantIsNotFound(t *testing.T) {
 	urls := testdb.New(t)
 	owner := testdb.Connect(t, urls.Owner)
 	if err := errors.Join(
+		PrepareSearch(t.Context(), owner, "", func(string) {}),
 		database.CreateTenant(t.Context(), owner, "aa", "A"),
 		database.AddIssuer(t.Context(), owner, "aa", testIssuer, "api"),
 	); err != nil {

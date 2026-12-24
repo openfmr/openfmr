@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
 )
 
 // metadata says what the server can do. FHIR makes this public, so it must not
@@ -13,8 +14,38 @@ func (s *Server) metadata(r *request) *response {
 		return problemResponse(errOnlyJSON)
 	}
 	interactions := []any{}
-	for _, code := range []string{"create", "read", "vread", "update", "delete", "history-instance"} {
+	for _, code := range []string{"create", "read", "vread", "update", "delete", "history-instance", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
+	}
+	resources := []any{}
+	for _, typ := range fhir.Types {
+		params := []any{
+			fhir.Object{"name": "_id", "type": "token"},
+			fhir.Object{"name": "_lastUpdated", "type": "date"},
+		}
+		for _, p := range search.Params(typ) {
+			params = append(params, fhir.Object{"name": p.Code, "type": string(p.Kind)})
+		}
+		resource := fhir.Object{
+			"type":              typ,
+			"interaction":       interactions,
+			"versioning":        "versioned-update",
+			"readHistory":       true,
+			"updateCreate":      true,
+			"conditionalCreate": false,
+			"conditionalRead":   "not-match",
+			"conditionalUpdate": false,
+			"conditionalDelete": "not-supported",
+			"referencePolicy":   []any{"literal"},
+			"searchParam":       params,
+		}
+		switch typ {
+		case "Observation":
+			resource["searchInclude"] = []any{"Observation:patient", "Observation:subject"}
+		case "Patient":
+			resource["searchRevInclude"] = []any{"Observation:patient", "Observation:subject"}
+		}
+		resources = append(resources, resource)
 	}
 	body, err := fhir.Marshal(fhir.Object{
 		"resourceType": "CapabilityStatement",
@@ -34,18 +65,7 @@ func (s *Server) metadata(r *request) *response {
 			"security": fhir.Object{
 				"description": "OAuth 2.0 bearer tokens from an OpenID Connect provider, with SMART on FHIR system/ or user/ scopes.",
 			},
-			"resource": []any{fhir.Object{
-				"type":              "Patient",
-				"interaction":       interactions,
-				"versioning":        "versioned-update",
-				"readHistory":       true,
-				"updateCreate":      true,
-				"conditionalCreate": false,
-				"conditionalRead":   "not-match",
-				"conditionalUpdate": false,
-				"conditionalDelete": "not-supported",
-				"referencePolicy":   []any{"literal", "enforced"},
-			}},
+			"resource": resources,
 		}},
 	})
 	if err != nil {

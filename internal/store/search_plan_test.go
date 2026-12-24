@@ -1,0 +1,147 @@
+package store
+
+import (
+	"encoding/json"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/openfmr/openfmr/internal/search"
+	"github.com/openfmr/openfmr/internal/testdb"
+)
+
+// TestSearchesUseIndexes makes sure that searches stay fast when there is a lot of data.
+// It counts the 8 kB pages PostgreSQL reads, which unlike time does not depend on the machine.
+// The tables have thousands of pages, so reading a whole table is far over every limit here.
+func TestSearchesUseIndexes(t *testing.T) {
+	s, a, _ := open(t)
+	ctx := t.Context()
+	admin := testdb.Connect(t, strings.Replace(ownerURL(s), "openfmr_owner:test@", "postgres:test@", 1))
+	param := func(name string) int { return s.params.ids[name] }
+	for _, x := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO search_system (tenant_id, uri) VALUES (1, 'http://a')`, nil},
+		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content)
+			SELECT 1, 'Patient', 'p' || n, 1, '2025-01-01'::timestamptz + n * interval '1 minute', '{"resourceType":"Patient"}' FROM generate_series(1, 5000) n`, nil},
+		{`INSERT INTO idx_string (tenant_id, rid, param_id, norm, exact) SELECT 1, rid, $1, md5(id), md5(id) FROM resource`, []any{param("Patient.name")}},
+		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code) SELECT 1, rid, $1, 1, 'mrn' || id FROM resource`, []any{param("Patient.identifier")}},
+		// 100 codes; code c1 is on a tenth of all observations. Each patient has 20.
+		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content, s_patient, s_system, s_code, s_start, s_end, s_low, s_high)
+			SELECT 1, 'Observation', 'o' || n, 1, '2025-01-01'::timestamptz + n * interval '1 second', '{"resourceType":"Observation"}', p.rid, 1,
+				CASE WHEN n % 10 = 0 THEN 'c1' ELSE 'c' || n % 100 END, d, d, n % 1000, n % 1000
+			FROM generate_series(1, 100000) n CROSS JOIN LATERAL (SELECT '2020-01-01'::timestamptz + (n * 7919 % 100000) * interval '20 minutes' AS d) x
+			JOIN (SELECT rid, row_number() OVER (ORDER BY rid) AS i FROM resource) p ON p.i = 1 + n * 31 % 5000`, nil},
+		{`INSERT INTO resource_extra_code (tenant_id, rid, res_type, system, code, s_patient, s_start, s_end, s_low, s_high)
+			SELECT 1, rid, res_type, 0, 'local-' || s_code, s_patient, s_start, s_end, s_low, s_high FROM resource WHERE res_type = 'Observation'`, nil},
+		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high)
+			SELECT 1, rid, $1, 'mg', s_low, s_high, s_low, s_high FROM resource WHERE res_type = 'Observation'`, []any{param("Observation.value-quantity")}},
+		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code) SELECT 1, rid, $1, 1, 'final' FROM resource WHERE res_type = 'Observation'`,
+			[]any{param("Observation.status")}},
+		{`VACUUM ANALYZE`, nil},
+	} {
+		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
+			t.Fatalf("%s: %v", x.sql, err)
+		}
+	}
+
+	for _, tt := range []struct {
+		query string
+		pages int
+	}{
+		{"Observation?", 80},
+		{"Observation?_sort=date", 80},
+		{"Observation?_sort=-_lastUpdated", 80},
+		{"Observation?patient=p7", 80},
+		{"Observation?patient=p7,p8", 100},
+		{"Observation?code=http://a|c1", 80},
+		{"Observation?code=c1", 80},
+		{"Observation?code=local-c1", 200},
+		{"Observation?code=c1,c2,local-c3", 200},
+		{"Observation?patient=p7&code=c1", 80},
+		{"Observation?patient=p7&_sort=date", 80},
+		{"Observation?patient=p7&date=ge2021", 80},
+		{"Observation?code=c1&date=ge2021-03&date=lt2021-04", 150},
+		{"Observation?code=c1&date=2020-02-03", 80},
+		{"Observation?date=2022-02-03", 80},
+		{"Observation?code=c1&value-quantity=gt500", 400},
+		{"Observation?code=c1&status=final", 300},
+		{"Observation?code=nothing", 80},
+		{"Observation?_id=o55", 80},
+		{"Patient?", 80},
+		{"Patient?name=abc", 80},
+		{"Patient?identifier=http://a|mrnp77", 80},
+		{"Patient?_id=p5", 80},
+	} {
+		typ, query, _ := strings.Cut(tt.query, "?")
+		form, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := search.Parse(typ, form, "http://x/aa/fhir", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = s.InTenant(ctx, a, func(tx *Tx) error {
+			b, err := tx.newBuilder(ctx, q)
+			if err != nil {
+				return err
+			}
+			sql, _ := b.selectRows(segment{limit: 21})
+			var out []byte
+			if err := tx.tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, b.args...).Scan(&out); err != nil {
+				return err
+			}
+			var plan []struct {
+				Plan struct {
+					Hit  int `json:"Shared Hit Blocks"`
+					Read int `json:"Shared Read Blocks"`
+				}
+			}
+			if err := json.Unmarshal(out, &plan); err != nil {
+				return err
+			}
+			pages := plan[0].Plan.Hit + plan[0].Plan.Read
+			t.Logf("%4d pages  %s", pages, tt.query)
+			if pages > tt.pages {
+				t.Errorf("%s read %d pages, want at most %d\n%s\n%s", tt.query, pages, tt.pages, sql, out)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", tt.query, err)
+		}
+	}
+}
+
+// Without the server's address, records that use full addresses would be missing from searches.
+func TestIndexingNeedsAddress(t *testing.T) {
+	s, a, _ := open(t)
+	ctx := t.Context()
+	owner := testdb.Connect(t, ownerURL(s))
+	building := `UPDATE search_param SET status = 'building' WHERE code = 'name'`
+	if _, err := owner.Exec(ctx, building); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareSearch(ctx, owner, "", func(string) {}); err != nil {
+		t.Errorf("an empty database needs no address: %v", err)
+	}
+	err := s.InTenant(ctx, a, func(tx *Tx) error {
+		_, err := tx.tx.Exec(ctx, oneRow[0])
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, building); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrepareSearch(ctx, owner, "", func(string) {}); err == nil {
+		t.Error("records were indexed without the server's address")
+	}
+	if err := PrepareSearch(ctx, owner, "https://fhir.example.org", func(string) {}); err != nil {
+		t.Error(err)
+	}
+}

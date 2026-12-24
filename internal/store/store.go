@@ -24,6 +24,7 @@ var ErrNotFound = errors.New("not found")
 type Store struct {
 	pool   *pgxpool.Pool
 	codecs *codecs
+	params *searchParams
 }
 
 // Tenant is a tenant that exists. Its number is private to this package,
@@ -31,6 +32,7 @@ type Store struct {
 type Tenant struct {
 	id   int
 	Slug string
+	Zone *time.Location // for dates that have no time zone
 }
 
 // Open connects as the server role and refuses to continue if that role is unsafe
@@ -41,6 +43,8 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		return nil, fmt.Errorf("database URL: %w", err)
 	}
 	for name, value := range map[string]string{
+		// Plan for the actual values. A shared plan would suit either a common code or a rare one, not both.
+		"plan_cache_mode":                     "force_custom_plan",
 		"statement_timeout":                   "30s",
 		"lock_timeout":                        "10s",
 		"idle_in_transaction_session_timeout": "60s",
@@ -93,21 +97,27 @@ func (s *Store) check(ctx context.Context) error {
 	if got != want {
 		return fmt.Errorf("the database is at version %d but this program needs %d; run \"openfmr migrate\"", got, want)
 	}
-	return nil
+	s.params, err = loadSearchParams(ctx, s.pool)
+	return err
 }
 
 // LookupIssuer returns the tenant and the token audience it expects from this issuer.
 // It returns [ErrNotFound] unless the tenant is active and the issuer is registered for it.
 func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, string, error) {
 	t := Tenant{Slug: slug}
-	var audience string
+	var audience, zone string
 	err := s.pool.QueryRow(ctx, `
-		SELECT t.tenant_id, i.audience FROM tenant t JOIN tenant_issuer i USING (tenant_id)
-		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &audience)
+		SELECT t.tenant_id, i.audience, t.timezone FROM tenant t JOIN tenant_issuer i USING (tenant_id)
+		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &audience, &zone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Tenant{}, "", ErrNotFound
+	} else if err != nil {
+		return Tenant{}, "", err
 	}
-	return t, audience, err
+	if t.Zone, err = time.LoadLocation(zone); err != nil {
+		return Tenant{}, "", fmt.Errorf("tenant %s: %w", slug, err)
+	}
+	return t, audience, nil
 }
 
 // Tx is one database transaction that can only see one tenant.
@@ -115,6 +125,7 @@ type Tx struct {
 	tx     pgx.Tx
 	tenant int
 	codecs *codecs
+	params *searchParams
 }
 
 // InTenant runs fn in a transaction for one tenant. If fn returns an error, nothing is saved.
@@ -128,7 +139,7 @@ func (s *Store) InTenant(ctx context.Context, t Tenant, fn func(*Tx) error) erro
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, strconv.Itoa(t.id)); err != nil {
 			return err
 		}
-		return fn(&Tx{tx: tx, tenant: t.id, codecs: s.codecs})
+		return fn(&Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params})
 	})
 }
 

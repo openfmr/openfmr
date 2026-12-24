@@ -8,6 +8,7 @@ import (
 
 	"github.com/openfmr/openfmr/internal/config"
 	"github.com/openfmr/openfmr/internal/database"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 func runMigrate(ctx context.Context, _ []string, out io.Writer) error {
@@ -34,6 +35,10 @@ func runMigrate(ctx context.Context, _ []string, out io.Writer) error {
 	for _, name := range ran {
 		fmt.Fprintln(out, "applied", name)
 	}
+	if err != nil {
+		return err
+	}
+	err = store.PrepareSearch(ctx, conn, os.Getenv(config.PublicURL), func(line string) { fmt.Fprintln(out, line) })
 	if err == nil {
 		fmt.Fprintln(out, "database is up to date")
 	}
