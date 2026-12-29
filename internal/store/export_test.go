@@ -46,6 +46,8 @@ func fill(t *testing.T, s *Store, tenant Tenant, owner *pgx.Conn) {
 		save("Patient", "p2", `"gender":"other","birthDate":"1980-01-02"`)
 		save("Patient", "gone", `"active":true`)
 		save("Organization", "o", `"name":"City"`)
+		save("Location", "w", `"name":"Ward"`)
+		save("Encounter", "v", `"status":"in-progress","subject":{"reference":"Patient/p2"},"location":[{"location":{"reference":"Location/w"}}]`)
 		observation := func(patient, value string) string {
 			return `"status":"final","performer":[{"reference":"Organization/o"},{"reference":"https://other.example.org/Practitioner/1"}],"subject":{"reference":"` + patient + `"},"effectiveDateTime":"2024-05-01T10:00:00+05:45","code":{"coding":[
 				{"system":"http://loinc.org","code":"8480-6"},{"system":"urn:local","code":"sys"}]},
@@ -65,11 +67,16 @@ func fill(t *testing.T, s *Store, tenant Tenant, owner *pgx.Conn) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	claim := "groups"
 	for _, err := range []error{
 		AddAccess(ctx, owner, AccessKey{tenant.Slug, testIssuer, "nurse"}, []string{"p1", "gone"}),
 		SetAccess(ctx, owner, AccessKey{tenant.Slug, testIssuer, "boss"}, AccessRule{AllPatients: true}),
 		database.SetIssuerAccess(ctx, owner, tenant.Slug, testIssuer, "all", "who"),
 		KeepAudit(ctx, owner, tenant.Slug, 400),
+		SetIssuer(ctx, owner, tenant.Slug, IssuerInfo{Issuer: testIssuer, Audience: "x", TeamClaim: &claim}),
+		SetTeam(ctx, owner, tenant.Slug, "ward", TeamRule{Visit: []string{"Location/w"}, Organization: []string{"Organization/o"}, KeepDays: 3, NewPatients: true}),
+		ChangeTeam(ctx, owner, tenant.Slug, "ward", TeamChange{AddUsers: []TeamUser{{testIssuer, "nurse"}, {testIssuer, "member"}}, AddPatients: []string{"back", "gone"}}),
+		SetTeam(ctx, owner, tenant.Slug, "empty", TeamRule{}),
 		RefuseProfileErrors(ctx, owner, tenant.Slug, true),
 	} {
 		if err != nil {
@@ -104,6 +111,11 @@ func contents(t *testing.T, conn *pgx.Conn, slug string) string {
 			"package":   `SELECT p.name, x.chosen FROM tenant_package x JOIN package p USING (package_id) WHERE tenant_id = $1`,
 			"user":      `SELECT issuer, subject, all_patients FROM access_user x WHERE tenant_id = $1`,
 			"list":      `SELECT u.subject, r.id FROM access_patient x JOIN access_user u USING (tenant_id, user_id) JOIN resource r ON r.tenant_id = x.tenant_id AND r.rid = x.patient_rid WHERE x.tenant_id = $1`,
+			"team":      `SELECT to_jsonb(x) - '{tenant_id,team_id}'::text[] FROM access_team x WHERE tenant_id = $1`,
+			"member":    `SELECT t.name, u.subject FROM access_team_user x JOIN access_team t USING (tenant_id, team_id) JOIN access_user u USING (tenant_id, user_id) WHERE x.tenant_id = $1`,
+			"joined":    `SELECT t.name, r.id FROM access_team_patient x JOIN access_team t USING (tenant_id, team_id) JOIN resource r ON r.tenant_id = x.tenant_id AND r.rid = x.patient_rid WHERE x.tenant_id = $1`,
+			"source":    `SELECT t.name, x.kind, x.target FROM access_team_source x JOIN access_team t USING (tenant_id, team_id) WHERE x.tenant_id = $1`,
+			"link":      `SELECT ` + record + `, p.id, kind, target, ended_at FROM access_link x JOIN resource p ON p.tenant_id = x.tenant_id AND p.rid = x.patient_rid WHERE x.tenant_id = $1`,
 			"record":    `SELECT to_jsonb(x) - '{tenant_id,rid,s_patient,s_system}'::text[], x.content::text, (SELECT uri FROM search_system s WHERE s.tenant_id = $1 AND system_id = s_system), (SELECT id FROM resource r WHERE r.tenant_id = $1 AND r.rid = x.s_patient) FROM resource x WHERE tenant_id = $1`,
 			"version":   `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid,txid,patients}'::text[], x.patients IS NULL, ` + patients + ` FROM resource_version x WHERE tenant_id = $1`,
 			"extra":     `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid,s_patient,system}'::text[], ` + system + ` FROM resource_extra_code x WHERE tenant_id = $1`,
@@ -155,7 +167,7 @@ func TestExportAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Records != 7 || n.Versions != 12 || n.Users != 2 {
+	if n.Records != 9 || n.Versions != 14 || n.Users != 3 || n.Teams != 2 {
 		t.Errorf("counts = %+v", n)
 	}
 	if after := contents(t, owner, "aa"); after != want {
@@ -213,8 +225,11 @@ func TestExportAndRestore(t *testing.T) {
 		if _, err := tx.Read(ctx, "Observation", "b"); err != nil {
 			t.Errorf("a patient on the list: %v", err)
 		}
-		if _, err := tx.Read(ctx, "Patient", "p2"); err == nil {
-			t.Error("a patient who is not on the list can be read")
+		if _, err := tx.Read(ctx, "Patient", "p2"); err != nil {
+			t.Errorf("a patient on the ward: %v", err)
+		}
+		if _, err := tx.Read(ctx, "Observation", "back"); err == nil {
+			t.Error("a record that does not exist can be read")
 		}
 		_, _, err := tx.Update(ctx, "Patient", "p1", Document{Object: fhir.Object{"resourceType": "Patient"}, Values: &search.Values{}}, nil)
 		return err

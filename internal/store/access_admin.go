@@ -133,6 +133,16 @@ func accessUser(ctx context.Context, tx pgx.Tx, tenant int, k AccessKey, all boo
 }
 
 func addAccess(ctx context.Context, tx pgx.Tx, tenant, user int, ids []string) error {
+	if err := findPatients(ctx, tx, tenant, ids); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO access_patient (tenant_id, user_id, patient_rid)
+		SELECT $1, $2, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($3) ON CONFLICT DO NOTHING`, tenant, user, ids)
+	return err
+}
+
+// findPatients refuses ids of patients that don't exist.
+func findPatients(ctx context.Context, tx pgx.Tx, tenant int, ids []string) error {
 	rows, err := tx.Query(ctx, `SELECT id FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($2) AND NOT deleted`, tenant, ids)
 	if err != nil {
 		return err
@@ -145,7 +155,5 @@ func addAccess(ctx context.Context, tx pgx.Tx, tenant, user int, ids []string) e
 	if len(missing) > 0 {
 		return refuse("no such patients: %s", strings.Join(missing, ", "))
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO access_patient (tenant_id, user_id, patient_rid)
-		SELECT $1, $2, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($3) ON CONFLICT DO NOTHING`, tenant, user, ids)
-	return err
+	return nil
 }

@@ -37,6 +37,9 @@ type Caller struct {
 	// OnePatient limits the caller to the patient with the id in Patient, whatever else is allowed.
 	OnePatient bool
 	Patient    string
+
+	// Teams are the names of the teams that the token puts the caller in.
+	Teams []string
 }
 
 // shared are the types that a limited caller may read, though never change. They describe
@@ -51,8 +54,9 @@ var shared = []string{
 type access struct {
 	all      bool    // no limit
 	patients []int64 // row numbers of the patients it is limited to
-	many     bool    // too many to list, so look in access_patient for user
+	many     bool    // too many to list, so look in access_patient for user, and in teams
 	user     int
+	teams    []team
 }
 
 // findAccess works out what a caller may reach. It also sets the tenant for the transaction,
@@ -63,6 +67,7 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 	// to use this connection does not inherit it.
 	batch.Queue(`SELECT set_config('app.tenant_id', $1::int::text, true)`, t.tenant)
 	batch.Queue(`SELECT user_id, all_patients FROM access_user WHERE tenant_id = $1 AND issuer = $2 AND subject = $3`, t.tenant, c.Issuer, c.Subject)
+	batch.Queue(callerTeams, t.tenant, c.Issuer, c.Subject, c.Teams)
 	results := t.tx.SendBatch(ctx, batch)
 	_, err := results.Exec()
 	var user int
@@ -74,41 +79,75 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = nil
 	}
+	var teams []team
+	if err == nil {
+		rows, _ := results.Query()
+		var x team
+		_, err = pgx.ForEachRow(rows, []any{&x.id, &x.name, &x.newPatients}, func() error { teams = append(teams, x); return nil })
+	}
 	if err := errors.Join(err, results.Close()); err != nil {
 		return err
 	}
 
-	switch {
-	case !listed && !c.AllPatients:
+	unlimited := listed && all || !listed && c.AllPatients
+	if !listed && !c.AllPatients && len(teams) == 0 {
 		return ErrNoAccess
-	case c.OnePatient:
+	}
+	if unlimited {
+		teams = nil // they change nothing
+	}
+	limits := access{many: true, user: user, teams: teams}
+	if c.OnePatient {
+		args := []any{t.tenant, c.Patient}
+		sql := `SELECT rid FROM resource r WHERE tenant_id = $1 AND res_type = 'Patient' AND id = $2`
+		if !unlimited {
+			sql += limits.onlyPatients(adder(&args))
+		}
 		var rid int64
-		err := t.tx.QueryRow(ctx, `SELECT rid FROM resource r WHERE tenant_id = $1 AND res_type = 'Patient' AND id = $2
-			AND ($3 OR EXISTS (SELECT 1 FROM access_patient a WHERE a.tenant_id = $1 AND a.user_id = $4 AND a.patient_rid = r.rid))`,
-			t.tenant, c.Patient, !listed || all, user).Scan(&rid)
+		err := t.tx.QueryRow(ctx, sql, args...).Scan(&rid)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNoAccess
 		}
+		// Without the teams, because a patient's own app must not register others.
 		t.access = access{patients: []int64{rid}}
 		return err
-	case !listed || all:
+	}
+	if unlimited {
 		t.access = access{all: true}
 		return nil
 	}
-	rows, err := t.tx.Query(ctx, `SELECT patient_rid FROM access_patient WHERE tenant_id = $1 AND user_id = $2 LIMIT $3`, t.tenant, user, MaxLinked+1)
+	args := []any{t.tenant, user, MaxLinked + 1}
+	sql := `SELECT patient_rid FROM access_patient WHERE tenant_id = $1 AND user_id = $2`
+	if len(teams) > 0 {
+		sql += ` UNION ALL ` + teamPatients(adder(&args)(limits.teamIDs())+"::int[]")
+	}
+	rows, err := t.tx.Query(ctx, `SELECT patient_rid FROM (`+sql+`) x LIMIT $3`, args...)
 	if err != nil {
 		return err
 	}
 	patients, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	t.access = access{patients: patients, many: len(patients) > MaxLinked, user: user}
+	limits.patients, limits.many = patients, len(patients) > MaxLinked // a patient counted twice does no harm
+	t.access = limits
 	return err
+}
+
+func (a *access) teamIDs() []int {
+	ids := make([]int, len(a.teams))
+	for i, t := range a.teams {
+		ids[i] = t.id
+	}
+	return ids
 }
 
 // reaches returns SQL that is true for the row numbers of patients that the caller may reach.
 // arg adds an argument to the query and returns its name. $1 must be the tenant.
 func (a *access) reaches(patient string, arg func(any) string) string {
 	if a.many {
-		return "EXISTS (SELECT 1 FROM access_patient a WHERE a.tenant_id = $1 AND a.user_id = " + arg(a.user) + " AND a.patient_rid = " + patient + ")"
+		sql := "EXISTS (SELECT 1 FROM access_patient a WHERE a.tenant_id = $1 AND a.user_id = " + arg(a.user) + " AND a.patient_rid = " + patient + ")"
+		if len(a.teams) > 0 {
+			sql = "(" + sql + " OR " + inTeams(patient, arg(a.teamIDs())+"::int[]") + ")"
+		}
+		return sql
 	}
 	return patient + " = ANY(" + arg(a.patients) + "::bigint[])"
 }

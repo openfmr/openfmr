@@ -146,9 +146,13 @@ func ChangeTenant(ctx context.Context, conn *pgx.Conn, slug string, c TenantChan
 }
 
 // IssuerInfo is a login server of a tenant. Users is "listed" or "all".
-type IssuerInfo struct{ Issuer, Audience, Users, PatientClaim string }
+type IssuerInfo struct {
+	Issuer, Audience, Users, PatientClaim string
+	TeamClaim                             *string // empty: no claim names teams
+}
 
-// SetIssuer adds a login server to a tenant, or changes it. Empty Users and PatientClaim keep what is there.
+// SetIssuer adds a login server to a tenant, or changes it. Empty Users and PatientClaim,
+// and a TeamClaim of nil, keep what is there.
 func SetIssuer(ctx context.Context, conn *pgx.Conn, slug string, i IssuerInfo) error {
 	return asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
 		if err := database.AddIssuer(ctx, tx, slug, i.Issuer, i.Audience); err != nil {
@@ -157,14 +161,21 @@ func SetIssuer(ctx context.Context, conn *pgx.Conn, slug string, i IssuerInfo) e
 		if err := database.SetIssuerAccess(ctx, tx, slug, i.Issuer, i.Users, i.PatientClaim); err != nil {
 			return err
 		}
-		return commandAudit(ctx, tx, tenant, "issuer-set", fmt.Sprintf("issuer=%s audience=%s users=%s claim=%s", i.Issuer, i.Audience, i.Users, i.PatientClaim))
+		change := fmt.Sprintf("issuer=%s audience=%s users=%s claim=%s", i.Issuer, i.Audience, i.Users, i.PatientClaim)
+		if i.TeamClaim != nil {
+			if _, err := tx.Exec(ctx, `UPDATE tenant_issuer SET team_claim = $3 WHERE tenant_id = $1 AND issuer = $2`, tenant, i.Issuer, *i.TeamClaim); err != nil {
+				return err
+			}
+			change += " teams=" + *i.TeamClaim
+		}
+		return commandAudit(ctx, tx, tenant, "issuer-set", change)
 	})
 }
 
 // ListIssuers returns the login servers of a tenant.
 func ListIssuers(ctx context.Context, conn *pgx.Conn, slug string) (list []IssuerInfo, err error) {
 	err = asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
-		rows, err := tx.Query(ctx, `SELECT issuer, audience, CASE WHEN all_patients THEN 'all' ELSE 'listed' END, patient_claim
+		rows, err := tx.Query(ctx, `SELECT issuer, audience, CASE WHEN all_patients THEN 'all' ELSE 'listed' END, patient_claim, team_claim
 			FROM tenant_issuer WHERE tenant_id = $1 ORDER BY issuer`, tenant)
 		if err != nil {
 			return err

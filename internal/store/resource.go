@@ -60,12 +60,18 @@ func (t *Tx) Create(ctx context.Context, resourceType, id string, d Document) (R
 	if err := t.mayWrite(resourceType); err != nil {
 		return r, err
 	}
+	var teams []int
 	if resourceType == "Patient" && !t.access.all {
-		return r, ErrNotAllowed // a new patient is nobody the caller may reach
+		if teams = t.access.mayRegister(); len(teams) == 0 {
+			return r, ErrNotAllowed // a new patient is nobody the caller may reach
+		}
 	}
 	created, err := t.insert(ctx, &r, d)
 	if err == nil && !created {
 		err = errors.New("store: new id is already in use")
+	}
+	if err == nil && len(teams) > 0 {
+		err = t.joinTeams(ctx, id, teams)
 	}
 	return r, err
 }
@@ -123,7 +129,7 @@ func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, if
 		if err := t.clearIndex(ctx, h.rid); err != nil {
 			return r, false, err
 		}
-		if err := t.saveIndex(ctx, h.rid, resourceType, x); err != nil {
+		if err := t.saveIndex(ctx, h.rid, resourceType, x, r.LastUpdated, false); err != nil {
 			return r, false, err
 		}
 		return r, h.deleted, t.addVersion(ctx, h.rid, r, patients)
@@ -165,6 +171,13 @@ func (t *Tx) Delete(ctx context.Context, resourceType, id string, ifMatch *int64
 	}
 	if err := t.clearIndex(ctx, h.rid); err != nil {
 		return r, err
+	}
+	if hasLinks(resourceType) {
+		batch := &pgx.Batch{}
+		t.queueUnlink(batch, h.rid)
+		if err := t.tx.SendBatch(ctx, batch).Close(); err != nil {
+			return r, err
+		}
 	}
 	return r, t.addVersion(ctx, h.rid, r, patients)
 }
@@ -341,7 +354,7 @@ func (t *Tx) insert(ctx context.Context, r *Record, d Document) (created bool, e
 	} else if err != nil {
 		return false, err
 	}
-	if err := t.saveIndex(ctx, rid, r.Type, x); err != nil {
+	if err := t.saveIndex(ctx, rid, r.Type, x, r.LastUpdated, true); err != nil {
 		return false, err
 	}
 	return true, t.addVersion(ctx, rid, *r, x.compartment(r.Type, rid))

@@ -38,8 +38,9 @@ type Principal struct {
 	ClientID string
 	Scopes   []string
 
-	Patient     string // the patient that the token names for patient/ scopes, if it does
-	AllPatients bool   // the login server's users reach every patient, unless the tenant lists some for them
+	Patient     string   // the patient that the token names for patient/ scopes, if it does
+	Teams       []string // the teams that the token puts the user in
+	AllPatients bool     // the login server's users reach every patient, unless the tenant lists some for them
 }
 
 // Authenticator checks tokens. It remembers each login server's signing keys.
@@ -120,8 +121,27 @@ func (a *Authenticator) Authenticate(ctx context.Context, slug, header string) (
 		Scopes:   append(claims.Scope, claims.Scp...),
 
 		Patient:     patient,
+		Teams:       teams(all, trusted.TeamClaim),
 		AllPatients: trusted.AllPatients,
 	}, nil
+}
+
+// teams reads a claim that holds one name or a list of them. Anything else in it counts for nothing.
+func teams(claims map[string]any, name string) (list []string) {
+	if name == "" {
+		return nil
+	}
+	switch v := claims[name].(type) {
+	case string:
+		list = []string{v}
+	case []any:
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				list = append(list, s)
+			}
+		}
+	}
+	return list
 }
 
 func (a *Authenticator) provider(ctx context.Context, issuer string) (*oidc.Provider, error) {

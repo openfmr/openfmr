@@ -72,6 +72,7 @@ var oneRow = []string{
 	`INSERT INTO audit_patient (tenant_id, patient_id, occurred_at, audit_id) VALUES (1, 'p', now(), gen_random_uuid())`,
 	`INSERT INTO bulk_export (tenant_id, export_id, issuer, subject, request, as_of) VALUES (1, 'x', 'i', 's', '', now())`,
 	`INSERT INTO bulk_export_file (tenant_id, export_id, number, res_type, deleted, rids, versions) VALUES (1, 'x', 1, 'Patient', false, '{}', '{}')`,
+	`INSERT INTO access_link (tenant_id, rid, patient_rid, kind, target) SELECT 1, rid, 1, 'visit', 'Location/x' FROM resource`,
 }
 
 // readOnly is the same for the tables that the server may only read.
@@ -81,6 +82,9 @@ var readOnly = []string{
 	`WITH p AS (INSERT INTO package (name, version, title, fhir_version, checksum) VALUES ('x', '1', '', '4.0.1', '') RETURNING package_id)
 		INSERT INTO tenant_package (tenant_id, package_id, chosen) SELECT 1, package_id, true FROM p`,
 	`INSERT INTO webhook (tenant_id, name, url, types, secret) VALUES (1, 'x', '', '{}', '')`,
+	`INSERT INTO access_team (tenant_id, name) VALUES (1, 'x')`,
+	`INSERT INTO access_team_user (tenant_id, team_id, user_id) SELECT 1, (SELECT max(team_id) FROM access_team), (SELECT max(user_id) FROM access_user)`,
+	`INSERT INTO access_team_source (tenant_id, team_id, kind, target) SELECT 1, (SELECT max(team_id) FROM access_team), 'visit', 'Location/x'`,
 }
 
 func TestTenantsCannotReachEachOther(t *testing.T) {
@@ -117,7 +121,12 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 	if _, err := admin.Exec(ctx, `INSERT INTO webhook_delivery (tenant_id, webhook_id, res_type, res_id, version_id, method, changed_at) SELECT 1, webhook_id, 'Patient', 'p', 1, 'PUT', now() FROM webhook`); err != nil {
 		t.Fatal(err)
 	}
-	oneRow := append(slices.Clone(oneRow), delivery)
+	// And this one needs a team.
+	const joined = `INSERT INTO access_team_patient (tenant_id, team_id, patient_rid) SELECT 1, rid, rid FROM resource`
+	if _, err := admin.Exec(ctx, `INSERT INTO access_team_patient (tenant_id, team_id, patient_rid) SELECT 1, team_id, rid FROM access_team, resource`); err != nil {
+		t.Fatal(err)
+	}
+	oneRow := append(slices.Clone(oneRow), delivery, joined)
 
 	rows, _ := s.pool.Query(ctx, `SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id'
 		WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relrowsecurity`)

@@ -64,6 +64,13 @@ func (w *world) found(path string) (matches, included []string, total string) {
 func limitedCallers(t *testing.T, w *world, test func(t *testing.T, many bool)) {
 	full, normal := w.token, store.MaxLinked
 	w.allow("nurse", "p1", "p3")
+	// p1 is in a team because of a record, and p3 because somebody listed them. "doc" is only the
+	// record that says so here, because the tests change the records of p1.
+	w.team("ward", store.TeamRule{}, "member")
+	w.changeTeam("ward", store.TeamChange{AddPatients: []string{"p3"}})
+	w.exec(`INSERT INTO access_team_source SELECT tenant_id, team_id, 'visit', 'Location/x' FROM access_team`)
+	w.exec(`INSERT INTO access_link (tenant_id, rid, patient_rid, kind, target) SELECT 1, d.rid, p.rid, 'visit', 'Location/x' FROM resource d, resource p WHERE d.id = 'doc' AND p.id = 'p1'`)
+	w.exec(`UPDATE tenant_issuer SET team_claim = 'groups' WHERE tenant_id = 1`)
 	for _, tt := range []struct {
 		name   string
 		claims map[string]any
@@ -74,6 +81,8 @@ func limitedCallers(t *testing.T, w *world, test func(t *testing.T, many bool)) 
 		{"list", map[string]any{"scope": "user/*.cruds", "sub": "nurse"}, normal},
 		{"list for an app", map[string]any{"scope": "system/*.cruds", "sub": "nurse"}, normal},
 		{"long list", map[string]any{"scope": "user/*.cruds", "sub": "nurse"}, 0},
+		{"team", map[string]any{"scope": "user/*.cruds", "sub": "member"}, normal},
+		{"long list of a team", map[string]any{"scope": "user/*.cruds", "sub": "member"}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			defer func(was testing.TB) { w.t, w.token, store.MaxLinked = was, full, normal }(w.t)
@@ -160,14 +169,14 @@ func TestLimitedReading(t *testing.T) {
 	})
 
 	// The audit record does tell them apart.
-	if n := w.count(`SELECT count(*) FROM audit_event WHERE outcome = 'denied' AND res_id = 'theirs' AND action = 'read'`); n != 5 {
-		t.Errorf("denied reads in the audit = %d, want 5", n)
+	if n := w.count(`SELECT count(*) FROM audit_event WHERE outcome = 'denied' AND res_id = 'theirs' AND action = 'read'`); n != 7 {
+		t.Errorf("denied reads in the audit = %d, want 7", n)
 	}
 	if n := w.count(`SELECT count(*) FROM audit_event WHERE outcome = 'denied' AND res_id = 'none'`); n != 0 {
 		t.Errorf("%d reads of nothing are called denied", n)
 	}
-	if n := w.count(`SELECT count(*) FROM audit_event JOIN audit_patient USING (tenant_id, audit_id) WHERE outcome = 'denied' AND patient_id = 'p2' AND action = 'read'`); n != 5 {
-		t.Errorf("denied reads of p2 in the audit = %d, want 5", n)
+	if n := w.count(`SELECT count(*) FROM audit_event JOIN audit_patient USING (tenant_id, audit_id) WHERE outcome = 'denied' AND patient_id = 'p2' AND action = 'read'`); n != 7 {
+		t.Errorf("denied reads of p2 in the audit = %d, want 7", n)
 	}
 }
 
