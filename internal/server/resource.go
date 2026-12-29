@@ -198,23 +198,41 @@ func readRequest(r *request) (err error) {
 	if r.Method != "POST" && r.Method != "PUT" {
 		return nil
 	}
-	b, err := readBody(r)
+	if r.action.name == "validate" {
+		return readValidate(r)
+	}
+	o, err := readObject(r)
 	if err != nil {
 		return err
 	}
-	o, err := fhir.Parse(b)
-	if err != nil {
-		return &problem{http.StatusBadRequest, "structure", err.Error(), nil}
-	}
-	issues := fhir.Validate(r.action.typ, o)
-	if len(issues) == 0 {
-		r.document = store.Document{Object: o, Patients: fhir.LocalPatients(o, r.base)}
-		r.document.Values, issues = search.Extract(r.action.typ, o, r.base, r.principal.Tenant.Zone)
-	}
+	document, issues := check(r, o)
 	if len(issues) > 0 {
 		return &problem{http.StatusUnprocessableEntity, "invalid", "the resource is not valid", issues}
 	}
+	r.document = document
 	return nil
+}
+
+// check returns the resource ready to save, or what is wrong with it.
+func check(r *request, o fhir.Object) (d store.Document, issues []fhir.Issue) {
+	if issues = fhir.Validate(r.action.typ, o); len(issues) > 0 {
+		return d, issues
+	}
+	d = store.Document{Object: o, Patients: fhir.LocalPatients(o, r.base)}
+	d.Values, issues = search.Extract(r.action.typ, o, r.base, r.principal.Tenant.Zone)
+	return d, issues
+}
+
+func readObject(r *request) (fhir.Object, error) {
+	b, err := readBody(r)
+	if err != nil {
+		return nil, err
+	}
+	o, err := fhir.Parse(b)
+	if err != nil {
+		return nil, &problem{http.StatusBadRequest, "structure", err.Error(), nil}
+	}
+	return o, nil
 }
 
 func readBody(r *request) ([]byte, error) {

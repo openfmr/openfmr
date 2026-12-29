@@ -23,6 +23,14 @@ func route(r *request) (action, error) {
 		a.name, a.permission, a.run = "search", auth.Search, (*Server).search
 		return a, nil
 	}
+	if len(parts) == 2 && parts[1] == "$validate" {
+		// Nothing is saved, but the answer says what may be saved, so it needs the same permission.
+		a.name, a.permission, a.run = "validate", auth.Create, (*Server).validate
+		if r.Method != "POST" {
+			return a, &problem{http.StatusMethodNotAllowed, "not-supported", "send $validate as a POST", nil}
+		}
+		return a, nil
+	}
 	if len(parts) > 1 {
 		if !fhir.ValidID(parts[1]) {
 			return a, &problem{http.StatusNotFound, "not-found", "that is not a valid id", nil}
