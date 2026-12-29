@@ -15,6 +15,9 @@ import (
 func route(r *request) (action, error) {
 	parts := strings.Split(r.PathValue("rest"), "/")
 	a := action{name: "unsupported"}
+	if done, err := routeBulk(r.Method, parts, &a); done {
+		return a, err
+	}
 	if !fhir.IsType(parts[0]) {
 		return a, &problem{http.StatusNotFound, "not-supported", "the server does not support this address yet", nil}
 	}
@@ -82,6 +85,9 @@ func route(r *request) (action, error) {
 
 // checkFormat refuses requests for formats and features the server would otherwise silently ignore.
 func checkFormat(r *request) error {
+	if r.action.name == "export" { // the only answer that is not JSON but lines of it
+		return nil
+	}
 	if !wantsJSON(r) {
 		return errOnlyJSON
 	}
@@ -90,6 +96,12 @@ func checkFormat(r *request) error {
 		if r.action.name == "search" {
 			if typ != "application/x-www-form-urlencoded" {
 				return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/x-www-form-urlencoded", nil}
+			}
+			return nil
+		}
+		if r.action.name == "import" {
+			if typ != ndjson && typ != "application/ndjson" && typ != "application/x-ndjson" || r.Header.Get("Content-Encoding") != "" {
+				return &problem{http.StatusUnsupportedMediaType, "not-supported", "send " + ndjson + ", not compressed", nil}
 			}
 			return nil
 		}

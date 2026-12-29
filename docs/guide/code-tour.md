@@ -32,6 +32,8 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 
 A Bundle of several requests goes to `internal/server/bundle.go`. It runs the same steps for each entry, with the same permission checks and an audit record of its own.
 
+An export or import of [many records](bulk.md) goes to `internal/server/bulk.go`. These don't fit into one transaction. An import saves its lines in groups, and an export reads its files in parts, after saving the audit record.
+
 ## Follow one search
 
 `GET /clinic/fhir/Observation?patient=123&code=http://loinc.org|718-7` starts the same way. Then:

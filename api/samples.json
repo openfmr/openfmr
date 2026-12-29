@@ -140,5 +140,23 @@
         { "response": { "status": "404", "outcome": { "resourceType": "OperationOutcome" } } }
       ] }
     }
+  },
+  {
+    "about": "Import a file, with one record on each line. Here it is only one line, and exactly that is saved already",
+    "request": {
+      "method": "POST", "path": "$import", "headers": { "Content-Type": "application/fhir+ndjson" },
+      "body": { "resourceType": "Patient", "id": "asha", "active": true, "name": [{ "family": "Example", "given": ["Asha"] }] }
+    },
+    "answer": {
+      "status": 200,
+      "body": { "resourceType": "Parameters", "parameter": [
+        { "name": "created", "valueInteger": 0 }, { "name": "updated", "valueInteger": 0 }, { "name": "unchanged", "valueInteger": 1 }, { "name": "failed", "valueInteger": 0 }
+      ] }
+    }
+  },
+  {
+    "about": "Start an export. The header Content-Location of the answer says where to ask for the files",
+    "request": { "method": "GET", "path": "$export?_type=Patient", "headers": { "Prefer": "respond-async" } },
+    "answer": { "status": 202 }
   }
 ]

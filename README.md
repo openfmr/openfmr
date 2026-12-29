@@ -50,11 +50,12 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - An audit record for every request from an identified caller, saved before the answer is sent
 - [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and [checking records against them](docs/guide/validation.md#national-profiles)
 - [Export and restore of one tenant](docs/guide/backup.md), with every version, access rule and audit record, and a choice of how long to keep the audit
+- [Import and export of many records](docs/guide/bulk.md) as NDJSON files. The export follows the FHIR Bulk Data standard
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What comes next
 
-Bulk import and export, managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
+Managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
 
 **Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
 
@@ -63,7 +64,7 @@ Bulk import and export, managing tenants over the API, notifications, and checks
 They are on [openfmr.org/guide](https://openfmr.org/guide/), and here in [docs/guide](docs/guide):
 
 - **Begin:** [start](docs/guide/start.md), [how records fit together](docs/guide/records.md), [build a patient visit](docs/guide/visit.md)
-- **Build your app:** [search](docs/guide/search.md), [changes and errors](docs/guide/changes.md), [several changes in one request](docs/guide/transactions.md), [validation](docs/guide/validation.md)
+- **Build your app:** [search](docs/guide/search.md), [changes and errors](docs/guide/changes.md), [several changes in one request](docs/guide/transactions.md), [moving many records](docs/guide/bulk.md), [validation](docs/guide/validation.md)
 - **Protect it:** [login and permissions](docs/guide/login.md), [who sees which patients](docs/guide/access.md)
 - **Run it:** [on a server](docs/guide/server.md), [backup and restore](docs/guide/backup.md), [FHIR packages](docs/guide/packages.md)
 

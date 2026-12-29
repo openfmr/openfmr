@@ -122,7 +122,10 @@ func (r *request) entry(q fhir.Object) (*request, error) {
 // prepare finds out what the entry wants to do, and checks the permission and the resource.
 func (e *bundleEntry) prepare() (err error) {
 	r := e.request
-	if err := r.permit(); err != nil {
+	err = r.permit()
+	if r.action.bulk {
+		return badRequest("not-supported", "exports and imports can't be part of a Bundle")
+	} else if err != nil {
 		return err
 	}
 	if writes := r.Method == "POST" || r.Method == "PUT"; writes != (e.resource != nil) {

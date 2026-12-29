@@ -78,6 +78,9 @@ type action struct {
 	typ, id    string // the resource type and id in the address
 	version    string // the version in the address
 	run        func(*Server, *request, *store.Tx) (*response, error)
+
+	bulk   bool // it concerns many types, so it checks the permission for each of them itself
+	stream func(*Server, http.ResponseWriter, *request) *response
 }
 
 // response is held back until its audit record is saved.
@@ -97,6 +100,9 @@ func (s *Server) serveFHIR(w http.ResponseWriter, hr *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	defer func() {
 		if p := recover(); p != nil {
+			if p == http.ErrAbortHandler { // a file broke off, and the caller has to notice
+				panic(p)
+			}
 			s.log.Error("panic", "request", r.id, "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
 			s.write(w, r, problemResponse(errInternal))
 		}
@@ -112,7 +118,9 @@ func (s *Server) serveFHIR(w http.ResponseWriter, hr *http.Request) {
 		return
 	}
 	r.principal = principal
-	s.write(w, r, s.handle(r))
+	if res := s.handle(w, r); res != nil {
+		s.write(w, r, res)
+	}
 }
 
 // loginFailed answers a caller who could not be identified. There is nobody to name in an
@@ -128,12 +136,16 @@ func (s *Server) loginFailed(r *request, err error) *response {
 	return res
 }
 
-// handle runs an identified caller's request and makes sure it is audited.
-func (s *Server) handle(r *request) *response {
+// handle runs an identified caller's request and makes sure it is audited. It returns nil if the
+// answer is already sent.
+func (s *Server) handle(w http.ResponseWriter, r *request) *response {
 	if r.Method == "POST" && r.PathValue("rest") == "" {
 		return s.bundle(r)
 	}
 	err := r.permit()
+	if err == nil && r.action.stream != nil {
+		return r.action.stream(s, w, r)
+	}
 	if err == nil {
 		// Before the transaction, so that a slow client can't hold a database connection.
 		err = readRequest(r)
@@ -149,7 +161,7 @@ func (r *request) permit() (err error) {
 	if r.action, err = route(r); err != nil {
 		return err
 	}
-	if !r.principal.Can(r.action.permission, r.action.typ) {
+	if !r.action.bulk && !r.principal.Can(r.action.permission, r.action.typ) {
 		return errForbidden
 	}
 	return checkFormat(r)
@@ -207,7 +219,7 @@ func (s *Server) write(w http.ResponseWriter, r *request, res *response) {
 		h.Set("ETag", fmt.Sprintf(`W/"%d"`, res.record.Version))
 		h.Set("Last-Modified", res.record.LastUpdated.UTC().Format(http.TimeFormat))
 	}
-	if res.body != nil {
+	if res.body != nil && h.Get("Content-Type") == "" {
 		h.Set("Content-Type", "application/fhir+json; charset=utf-8")
 	}
 	w.WriteHeader(res.status)
@@ -251,6 +263,10 @@ func (s *Server) explain(r *request, err error) *problem {
 		return &problem{http.StatusPreconditionFailed, "conflict", "someone else changed this record; read it again first", nil}
 	case errors.Is(err, store.ErrTooManyIncluded):
 		return &problem{http.StatusBadRequest, "too-costly", "too many records to include; use a smaller _count, or search for them directly", nil}
+	case errors.Is(err, store.ErrTooManyExports):
+		return &problem{http.StatusTooManyRequests, "throttled", "you have too many exports; delete one that you don't need any more", nil}
+	case errors.Is(err, store.ErrExportChanged):
+		return &problem{http.StatusConflict, "conflict", "your access changed since this export was started; start a new one", nil}
 	case errors.Is(err, store.ErrMissingReference):
 		return &problem{http.StatusUnprocessableEntity, "not-found", "it refers to a Patient that does not exist here", nil}
 	}
@@ -269,6 +285,9 @@ func (s *Server) explain(r *request, err error) *problem {
 		case "57014":
 			if r.action.name == "search" {
 				return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
+			}
+			if r.action.name == "export-start" {
+				return &problem{http.StatusServiceUnavailable, "too-costly", "this export takes too long; ask for fewer types with _type", nil}
 			}
 			return errBusy
 		case "40001", "40P01", "55P03", "57P01": // conflicts, timeouts and shutdown

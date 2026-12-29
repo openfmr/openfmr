@@ -491,9 +491,28 @@ HAPI was much faster with transaction bundles, at about 100 to 190 creates per s
 
 A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. The server refuses to start before then, so a search never returns incomplete results. `openfmr migrate` does this work, and the server must be stopped while it runs.
 
+### Bulk export and import
+
+**An export stores no records.** Starting one saves the row and version numbers that belong in each file, in `bulk_export_file`. Versions never change, so every file shows the same moment, whenever it is downloaded. The lines are read from `resource_version` while they are sent.
+
+| Choice | Why |
+|---|---|
+| No files on disk, and no second copy of patient data in the database | Nothing to protect, clean up or share between servers |
+| The versions are chosen during the first request, not by a job in the background | One statement is enough, and no job can get lost when the server stops. A tenant for which it takes over 80 seconds has to ask for fewer types |
+| Version numbers, and not the snapshot (`txid`) of the moment | Transaction ids don't survive a restore into another cluster. Restored records would be missing, without an error |
+| Access is checked when choosing, when a file is opened, and for each part that is read | A list can change in between. If a record is hidden by then, the file is refused, because a shorter file would look complete |
+| Each part is read in a transaction of its own, and sent after it | A slow caller holds no database connection |
+| If a file can't be completed, the connection is cut | The status was sent already, and the caller must not take a part for the whole |
+
+`transactionTime` is a little earlier than the start: before the oldest transaction that is still running, and five seconds more for servers whose clocks differ. A change gets its time before others can see it. So an export since that time can repeat a record, but misses none. This needs the clocks of all servers to agree within five seconds.
+
+**An import** treats each line like a `PUT` sent alone, with the same checks, access rules and audit. Lines are saved in groups of 100, because one transaction for many is faster. If a group fails, its lines are saved one by one to find out which are wrong. A record that is already saved with the same content gets no new version, so a file can be sent again.
+
+It takes the records in the request. It does not fetch them from an address, as some servers do, because then a caller could make the server open addresses inside its own network.
+
 ### Change feed
 
-Subscriptions and exports will read `resource_version` in `txid` order. Timestamps are unsafe here: a slow transaction can commit after a later one and be skipped. Readers only take rows where `txid < pg_snapshot_xmin(pg_current_snapshot())`, which are certain to be complete.
+Subscriptions will read `resource_version` in `txid` order. Timestamps are unsafe here: a slow transaction can commit after a later one and be skipped. Readers only take rows where `txid < pg_snapshot_xmin(pg_current_snapshot())`, which are certain to be complete.
 
 Transaction ids do not survive a dump and restore into a new cluster, so readers must be able to start again.
 
@@ -583,7 +602,7 @@ Rules that follow from these choices:
 
 - **Dictionaries never contain patient data.** Tenants share them, so they are built only from synthetic resources.
 - **A dictionary is never changed or deleted.** Without it, the versions that used it can't be read. An improved dictionary gets a new `dict_id`.
-- **References to a local Patient must point to one that exists**, or the write is rejected. The same transaction may create it. Bulk imports load patients first.
+- **References to a local Patient must point to one that exists**, or the write is rejected. The same transaction may create it. A bulk import needs patients first.
 - **The numbers are internal.** They never appear in the API, tokens or exports, and new `search_system` numbers are cached only after commit.
 
 **Measured** on PostgreSQL 18 with synthetic lab Observations, 42% with two codings, one version each, after rebuilding all indexes:
