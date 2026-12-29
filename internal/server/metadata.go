@@ -83,7 +83,8 @@ func (s *Server) metadata(r *request) *response {
 			"security": fhir.Object{
 				"description": "OAuth 2.0 bearer tokens from an OpenID Connect provider, with SMART on FHIR system/, user/ or patient/ scopes.",
 			},
-			"resource": resources,
+			"resource":    resources,
+			"interaction": []any{fhir.Object{"code": "transaction"}, fhir.Object{"code": "batch"}},
 		}},
 	})
 	if err != nil {

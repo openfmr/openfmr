@@ -239,5 +239,5 @@ It prints `match Encounter` and `include Observation`.
 ## What to know before you build an app on this
 
 - **Keep the token on your server**, never in a browser or phone app that others can read. The engine also does not answer browsers on other websites directly.
-- **A visit is several saves.** If the third one fails, the first two are already stored. Save the records that others point to first, and use `PUT` with ids that your app makes, so that you can safely send everything again.
+- **A visit is several saves.** If the third one fails, the first two are already stored. Save what belongs together [in one request](transactions.md) instead: then all of it is saved, or nothing.
 - **Give each person only what they need.** Next: [Login and permissions](login.md)

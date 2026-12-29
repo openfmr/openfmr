@@ -7,9 +7,9 @@ import (
 	"time"
 )
 
-// newID returns a version 7 UUID. It starts with the time, which keeps
+// NewID returns a version 7 UUID. It starts with the time, which keeps
 // new rows close together in the index, and the rest is random.
-func newID() string {
+func NewID() string {
 	var b [16]byte
 	rand.Read(b[:])
 	var ms [8]byte

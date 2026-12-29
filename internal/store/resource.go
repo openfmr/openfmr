@@ -43,10 +43,13 @@ type Document struct {
 	Values   *search.Values
 }
 
-// Create saves a new resource under an id chosen by the server.
+// Create saves a new resource. The id must come from [NewID], or be empty to choose one here.
 // It adds the id and version to d.Object.
-func (t *Tx) Create(ctx context.Context, resourceType string, d Document) (Record, error) {
-	r := Record{Type: resourceType, ID: newID(), Version: 1, LastUpdated: now(), Method: "POST"}
+func (t *Tx) Create(ctx context.Context, resourceType, id string, d Document) (Record, error) {
+	if id == "" {
+		id = NewID()
+	}
+	r := Record{Type: resourceType, ID: id, Version: 1, LastUpdated: now(), Method: "POST"}
 	if err := t.mayWrite(resourceType); err != nil {
 		return r, err
 	}

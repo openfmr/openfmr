@@ -42,6 +42,7 @@ var groups = []struct {
 	{"Build your app", []*page{
 		{Name: "search", About: "Find records by name, date, code, value, or what they are linked to."},
 		{Name: "changes", About: "Don't overwrite other people's changes, and know what each error means."},
+		{Name: "transactions", About: "Save a whole visit at once, or load a screen with one request."},
 		{Name: "validation", About: "What is checked before a record is saved, and how to check without saving."},
 		{Name: "samples", About: "One example of each kind of request, with its answer."},
 	}},

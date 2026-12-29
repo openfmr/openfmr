@@ -43,6 +43,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, "ok") })
 	mux.HandleFunc("GET /readyz", s.ready)
 	mux.HandleFunc("/{tenant}/fhir/{rest...}", s.serveFHIR)
+	mux.HandleFunc("/{tenant}/fhir", s.serveFHIR) // for a Bundle; without this, clients would be sent to the address with a slash
 }
 
 func (s *Server) ready(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +67,7 @@ type request struct {
 	document  store.Document // the checked body of a create or update
 	form      url.Values     // the parameters of a search
 	findings  []any          // what $validate found
+	newID     string         // the id for a create in a transaction, where other entries refer to it
 }
 
 // action is what the caller wants to do. It decides the permission and is written to the audit record.
@@ -127,46 +129,44 @@ func (s *Server) loginFailed(r *request, err error) *response {
 
 // handle runs an identified caller's request and makes sure it is audited.
 func (s *Server) handle(r *request) *response {
-	action, err := route(r)
-	r.action = action
-	if err == nil && !r.principal.Can(action.permission, action.typ) {
-		err = errForbidden
+	if r.Method == "POST" && r.PathValue("rest") == "" {
+		return s.bundle(r)
 	}
-	if err == nil {
-		err = checkFormat(r)
-	}
+	err := r.permit()
 	if err == nil {
 		// Before the transaction, so that a slow client can't hold a database connection.
 		err = readRequest(r)
 	}
-	var res *response
-	if err == nil {
-		err = s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) error {
-			if res, err = action.run(s, r, tx); err != nil {
-				return err
-			}
-			// Same transaction: if the audit record can't be saved, the change isn't either.
-			return tx.Audit(r.Context(), auditEntry(r, "success", res))
-		})
+	if err != nil {
+		return s.fail(r, err)
 	}
-	if err == nil {
-		return res
-	}
+	return s.run(r)
+}
 
-	p := s.explain(r, err)
-	outcome := "error"
-	if p.status == http.StatusForbidden || errors.Is(err, store.ErrHidden) {
-		outcome = "denied"
+// permit works out what the request wants to do, and whether the token and format allow it.
+func (r *request) permit() (err error) {
+	if r.action, err = route(r); err != nil {
+		return err
 	}
-	// The request's own transaction was undone, so its audit record needs another one.
-	// It must be saved even if the caller has gone.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 10*time.Second)
-	defer cancel()
-	if err := s.store.Audit(ctx, r.principal.Tenant, auditEntry(r, outcome, nil)); err != nil {
-		s.log.Error("could not save an audit record", "request", r.id, "outcome", outcome, "error", err)
-		return problemResponse(errBusy)
+	if !r.principal.Can(r.action.permission, r.action.typ) {
+		return errForbidden
 	}
-	return problemResponse(p)
+	return checkFormat(r)
+}
+
+// run does what a checked request asks for, in a transaction of its own.
+func (s *Server) run(r *request) (res *response) {
+	err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) (err error) {
+		if res, err = r.action.run(s, r, tx); err != nil {
+			return err
+		}
+		// Same transaction: if the audit record can't be saved, the change isn't either.
+		return tx.Audit(r.Context(), auditEntry(r, "success", res))
+	})
+	if err != nil {
+		return s.fail(r, err)
+	}
+	return res
 }
 
 func auditEntry(r *request, outcome string, res *response) store.AuditEntry {

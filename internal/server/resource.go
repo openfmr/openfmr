@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Server) create(r *request, tx *store.Tx) (*response, error) {
-	record, err := tx.Create(r.Context(), r.action.typ, r.document)
+	record, err := tx.Create(r.Context(), r.action.typ, r.newID, r.document)
 	if err != nil {
 		return nil, err
 	}
