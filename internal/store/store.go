@@ -24,6 +24,8 @@ type Store struct {
 	pool   *pgxpool.Pool
 	codecs *codecs
 	params *searchParams
+
+	definitions *definitionCache
 }
 
 // Tenant is a tenant that exists. Its number is private to this package,
@@ -32,6 +34,8 @@ type Tenant struct {
 	id   int
 	Slug string
 	Zone *time.Location // for dates that have no time zone
+
+	RefuseProfileErrors bool // do not save a record that breaks a profile it names
 }
 
 // Open connects as the server role and refuses to continue if that role is unsafe
@@ -54,7 +58,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}}
+	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}, definitions: &definitionCache{}}
 	if err := s.check(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -114,8 +118,8 @@ func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, 
 	var i Issuer
 	var zone string
 	err := s.pool.QueryRow(ctx, `
-		SELECT t.tenant_id, t.timezone, i.audience, i.patient_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
-		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &i.Audience, &i.PatientClaim, &i.AllPatients)
+		SELECT t.tenant_id, t.timezone, t.refuse_profile_errors, i.audience, i.patient_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
+		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &t.RefuseProfileErrors, &i.Audience, &i.PatientClaim, &i.AllPatients)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Tenant{}, Issuer{}, ErrNotFound
 	} else if err != nil {
@@ -134,6 +138,8 @@ type Tx struct {
 	access access
 	codecs *codecs
 	params *searchParams
+
+	definitions *definitionCache
 }
 
 // InTenant runs fn in a transaction for one tenant and one caller. If fn returns an error, nothing
@@ -143,7 +149,7 @@ func (s *Store) InTenant(ctx context.Context, t Tenant, c Caller, fn func(*Tx) e
 		return errors.New("store: no tenant")
 	}
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		x := &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params}
+		x := &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params, definitions: s.definitions}
 		if err := x.findAccess(ctx, c); err != nil {
 			return err
 		}

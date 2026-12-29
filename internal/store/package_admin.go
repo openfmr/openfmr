@@ -236,6 +236,20 @@ func StopPackage(ctx context.Context, conn *pgx.Conn, slug string, id packages.I
 	})
 }
 
+// RefuseProfileErrors sets whether the tenant refuses records that break a profile they name.
+func RefuseProfileErrors(ctx context.Context, conn *pgx.Conn, slug string, refuse bool) error {
+	return asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
+		if _, err := tx.Exec(ctx, `UPDATE tenant SET refuse_profile_errors = $2 WHERE tenant_id = $1`, tenant, refuse); err != nil {
+			return err
+		}
+		t := &Tx{tx: tx, tenant: tenant}
+		return t.Audit(ctx, AuditEntry{
+			RequestID: rand.Text(), Issuer: "openfmr", Subject: "command line", Action: "package-check", Outcome: "success",
+			Query: fmt.Sprint("refuse=", refuse),
+		})
+	})
+}
+
 func changePackages(ctx context.Context, conn *pgx.Conn, slug, action string, id packages.ID, fn func(tx pgx.Tx, tenant int) error) error {
 	return asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
 		err := lockPackages(ctx, tx)

@@ -1,0 +1,168 @@
+package store
+
+import (
+	"cmp"
+	"context"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/openfmr/openfmr/internal/fhir"
+)
+
+// maxDefinitions is how much JSON the definitions in memory may have been made from.
+const maxDefinitions = 64 << 20
+
+// definitionCache keeps definitions from packages in memory. It is never out of date, because a
+// package never changes, and what a tenant uses is part of the key.
+type definitionCache struct {
+	mu     sync.Mutex
+	size   int
+	chosen map[string]int64 // the definition for a set of packages, a kind and an address; 0 means none
+	byID   map[int64]any    // shared by all tenants
+}
+
+// add makes room by starting again. That is simple, and rare with the packages of a few countries.
+func (c *definitionCache) add(size int, save func()) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.chosen == nil || c.size+size > maxDefinitions {
+		c.size, c.chosen, c.byID = 0, map[string]int64{}, map[int64]any{}
+	}
+	c.size += size
+	save()
+}
+
+// library finds definitions in the packages of one tenant. It implements [fhir.Library].
+type library struct {
+	ctx      context.Context
+	tx       *Tx
+	packages string // identifies the packages in use
+}
+
+// Library returns the profiles and code lists that the tenant uses. Row-level security hides all others.
+func (t *Tx) Library(ctx context.Context) (fhir.Library, error) {
+	l := &library{ctx: ctx, tx: t}
+	err := t.tx.QueryRow(ctx, `SELECT coalesce(string_agg(package_id || CASE WHEN chosen THEN '+' ELSE '' END, ',' ORDER BY package_id), '')
+		FROM tenant_package WHERE tenant_id = $1`, t.tenant).Scan(&l.packages)
+	return l, err
+}
+
+func (l *library) Profile(url string) (*fhir.Profile, error) {
+	return lookUp(l, "StructureDefinition", url, func(b []byte) (*fhir.Profile, error) { return fhir.ReadProfile(b), nil })
+}
+
+func (l *library) ValueSet(url string) (*fhir.ValueSet, error) {
+	return lookUp(l, "ValueSet", url, fhir.ReadValueSet)
+}
+
+func (l *library) CodeSystem(url string) (*fhir.CodeSystem, error) {
+	return lookUp(l, "CodeSystem", url, fhir.ReadCodeSystem)
+}
+
+// lookUp returns nil when no package in use has it, or when what it has can't be read.
+func lookUp[T any](l *library, kind, url string, read func([]byte) (*T, error)) (*T, error) {
+	if l.packages == "" {
+		return nil, nil
+	}
+	cache := l.tx.definitions
+	key := l.packages + " " + kind + " " + url
+	cache.mu.Lock()
+	id, known := cache.chosen[key]
+	found, loaded := cache.byID[id].(*T)
+	cache.mu.Unlock()
+	if known && (id == 0 || loaded) {
+		return found, nil
+	}
+
+	id, err := l.choose(kind, url)
+	if err != nil {
+		return nil, err
+	}
+	if id == 0 {
+		cache.add(len(key)+100, func() { cache.chosen[key] = 0 })
+		return nil, nil
+	}
+	cache.mu.Lock()
+	found, loaded = cache.byID[id].(*T)
+	cache.mu.Unlock()
+	size := len(key) + 100
+	if !loaded {
+		var content []byte
+		if err := l.tx.tx.QueryRow(l.ctx, `SELECT content::text FROM package_definition WHERE definition_id = $1`, id).Scan(&content); err != nil {
+			return nil, err
+		}
+		if found, err = read(content); err != nil {
+			found = nil // the package is broken, so what depends on this is reported as not checked
+		}
+		size += len(content)
+	}
+	cache.add(size, func() { cache.chosen[key], cache.byID[id] = id, found })
+	return found, nil
+}
+
+// choose returns the definition with an address such as http://example.org/x or http://example.org/x|1.0.
+// When several packages have it, the ones that the tenant chose itself come first, and then the newest.
+func (l *library) choose(kind, url string) (int64, error) {
+	url, version, versioned := strings.Cut(url, "|")
+	rows, err := l.tx.tx.Query(l.ctx, `
+		SELECT d.definition_id, d.version, p.version, t.chosen FROM package_definition d
+		JOIN package p USING (package_id) JOIN tenant_package t USING (package_id)
+		WHERE t.tenant_id = $1 AND d.url = $2 AND d.kind = $3`, l.tx.tenant, url, kind)
+	if err != nil {
+		return 0, err
+	}
+	type candidate struct {
+		ID               int64
+		Version, Package string
+		Chosen           bool
+	}
+	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
+	if err != nil {
+		return 0, err
+	}
+	if versioned {
+		list = slices.DeleteFunc(list, func(c candidate) bool { return c.Version != version })
+	}
+	if len(list) == 0 {
+		return 0, nil
+	}
+	return slices.MaxFunc(list, func(a, b candidate) int {
+		if a.Chosen != b.Chosen {
+			if a.Chosen {
+				return 1
+			}
+			return -1
+		}
+		return cmp.Or(compareVersions(a.Package, b.Package), cmp.Compare(a.ID, b.ID))
+	}).ID, nil
+}
+
+// compareVersions compares versions such as 1.10.0 and 1.9.0-ballot. A draft is older than its release.
+func compareVersions(a, b string) int {
+	a, draftA, isDraftA := strings.Cut(a, "-")
+	b, draftB, isDraftB := strings.Cut(b, "-")
+	x, y := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range max(len(x), len(y)) {
+		var m, n int
+		if i < len(x) {
+			m, _ = strconv.Atoi(x[i])
+		}
+		if i < len(y) {
+			n, _ = strconv.Atoi(y[i])
+		}
+		if m != n {
+			return cmp.Compare(m, n)
+		}
+	}
+	if isDraftA != isDraftB {
+		if isDraftA {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(draftA, draftB)
+}

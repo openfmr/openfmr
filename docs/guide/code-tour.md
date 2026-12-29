@@ -47,6 +47,8 @@ The values a search looks at are saved with each record by `index.go`. The offic
 
 `internal/fhir/definitions.txt` lists every FHIR type, element, code list and rule. The program in `internal/fhir/generate` makes it from HL7's files, so never edit it by hand. `definitions.go` reads it when the program starts, `validate.go` checks records with it, and `fhirpath.go` runs the rules, which are written in FHIR's own small language, FHIRPath.
 
+National profiles come from packages in the database. `profile.go` checks a record against them. `internal/store/definition.go` finds the definitions that the tenant uses, and keeps them in memory for all tenants, up to a limit.
+
 ## Go ideas you will meet
 
 **Errors are values.** There are no exceptions. A function returns an error and the caller decides what to do:

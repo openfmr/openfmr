@@ -81,6 +81,7 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 </dl>
 <div class="can">
 <div><h3>Checks every record</h3><p>Against HL7’s official definitions, before it is saved. A refused record gets a list of what is wrong and where.</p></div>
+<div><h3>Checks national profiles</h3><p>Load the FHIR packages of your country, and records are checked against its rules and code lists. <a href="/guide/validation/#national-profiles">What is checked</a></p></div>
 <div><h3>Checks without saving</h3><p>Send a record to <code>$validate</code> to test your own system’s data. The answer also says what was not checked. <a href="/guide/validation/#check-without-saving">How to use it</a></p></div>
 <div><h3>Limits who sees which patients</h3><p>A person or an app can be limited to certain patients. All other patients’ records stay hidden, also from search results and totals. <a href="/guide/access/">How access works</a></p></div>
 <div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="/guide/search/">What you can search for</a></p></div>
@@ -113,7 +114,6 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <p><a href="/guide/scope/">What is ready, and what to do until then</a></p>
 </div>
 <ol>
-<li>Checks against the national profiles you load</li>
 <li>Backup, export and import, also for one organisation alone</li>
 <li>Managing organisations, logins and access over the web, also by care team or department</li>
 <li>Notifications to your program when a record changes</li>

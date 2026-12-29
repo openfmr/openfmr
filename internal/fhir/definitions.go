@@ -60,7 +60,8 @@ var (
 	// Types are the resource types the server stores, in alphabetical order.
 	Types []string
 
-	stored = map[string]bool{}
+	stored   = map[string]bool{}
+	coreSets = map[string]*valueSet{} // the value sets that FHIR requires, by name
 )
 
 // notStored are resource types that would mislead: Parameters is only used in requests, and
@@ -103,7 +104,7 @@ func init() {
 }
 
 func loadDefinitions(text string) error {
-	sets := map[string]*valueSet{}
+	sets := coreSets
 	wanted := map[*element]string{}
 	var d *definition
 	var set *valueSet
@@ -123,6 +124,7 @@ func loadDefinitions(text string) error {
 				return fmt.Errorf("rule %s: %w", f[1], err)
 			}
 			r := &rule{key: f[1], human: f[4], expression: x}
+			coreRules[r.key] = true
 			if strings.HasPrefix(f[3], "contained.") {
 				r.needs = "contained"
 			}

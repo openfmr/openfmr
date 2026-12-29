@@ -1,9 +1,18 @@
 package server_test
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/openfmr/openfmr/internal/packages"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 func TestValidate(t *testing.T) {
@@ -28,8 +37,8 @@ func TestValidate(t *testing.T) {
 		{"script after such a style", path, `{"resourceType":"Patient","text":` + strings.Replace(styled, "</div>", "<script>x</script></div>", 1) + `}`, 200, "error invalid [Patient.text.div]"},
 		{"value too long to search", path, `{"resourceType":"Patient","identifier":[{"value":"` + strings.Repeat("x", 5000) + `"}]}`, 200, "warning business-rule [Patient]"},
 		{"unknown patient", "/aa/fhir/Observation/$validate", `{"resourceType":"Observation","status":"final","code":{"text":"x"},"subject":{"reference":"Patient/none"}}`, 200, ""},
-		{"names a profile", path, `{"resourceType":"Patient","meta":{"profile":["` + base + `","` + other + `"]}}`, 200, "warning not-supported [Patient.meta.profile[1]]"},
-		{"names a profile inside", "/aa/fhir/Bundle/$validate", `{"resourceType":"Bundle","type":"collection","entry":[{"fullUrl":"urn:uuid:3f0c3b8e-0000-4000-8000-000000000001","resource":{"resourceType":"Patient","meta":{"profile":["` + other + `"]}}}]}`, 200, "warning not-supported [Bundle.entry[0].resource.meta.profile[0]]"},
+		{"names a profile", path, `{"resourceType":"Patient","meta":{"profile":["` + base + `","` + other + `"]}}`, 200, "warning not-supported [Patient]"},
+		{"names a profile inside", "/aa/fhir/Bundle/$validate", `{"resourceType":"Bundle","type":"collection","entry":[{"fullUrl":"urn:uuid:3f0c3b8e-0000-4000-8000-000000000001","resource":{"resourceType":"Patient","meta":{"profile":["` + other + `"]}}}]}`, 200, "warning not-supported [Bundle.entry[0].resource]"},
 		{"in Parameters", path, wrap(""), 200, ""},
 		{"base profile", path + "?profile=" + base + "%7C4.0.1", `{"resourceType":"Patient"}`, 200, ""},
 		{"base profile in Parameters", path, wrap(`{"name":"profile","valueUri":"` + base + `"},`), 200, ""},
@@ -93,4 +102,108 @@ func TestValidate(t *testing.T) {
 	}
 	w.token = w.tokenWith(map[string]any{"scope": "system/Patient.rs system/Observation.c"})
 	w.want(w.do("POST", path, `{"resourceType":"Patient"}`), 403)
+}
+
+// addPackage makes a package from definitions, and lets a tenant use it.
+func (w *world) addPackage(tenant, name string, definitions ...string) {
+	w.t.Helper()
+	path := filepath.Join(w.t.(*testing.T).TempDir(), "p.tgz")
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	archive := tar.NewWriter(z)
+	for i, content := range append([]string{`{"name":"` + name + `","version":"1.0.0","fhirVersions":["4.0.1"]}`}, definitions...) {
+		file := "package/package.json"
+		if i > 0 {
+			file = fmt.Sprintf("package/%d.json", i)
+		}
+		if err := archive.WriteHeader(&tar.Header{Name: file, Mode: 0o600, Size: int64(len(content)), Typeflag: tar.TypeReg}); err != nil {
+			w.t.Fatal(err)
+		}
+		if _, err := archive.Write([]byte(content)); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+	if err := errors.Join(archive.Close(), z.Close(), os.WriteFile(path, b.Bytes(), 0o600)); err != nil {
+		w.t.Fatal(err)
+	}
+	f, err := packages.Open(path)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if _, err := store.AddPackages(w.t.Context(), w.admin, []*packages.File{f}, false); err != nil {
+		w.t.Fatal(err)
+	}
+	if err := store.UsePackage(w.t.Context(), w.admin, tenant, f.ID); err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+func TestProfiles(t *testing.T) {
+	w := start(t)
+	const national = "http://example.org/fhir/StructureDefinition/national-patient"
+	definition := func(url, element string) string {
+		return `{"resourceType":"StructureDefinition","url":"` + url + `","version":"1.0","type":"Patient","snapshot":{"element":[{"path":"Patient"},` + element + `]}}`
+	}
+	w.addPackage("aa", "example.national", definition(national, `{"path":"Patient.birthDate","min":1,"max":"1"},{"path":"Patient.gender","min":0,"max":"1","binding":{"strength":"required","valueSet":"http://example.org/list"}}`))
+	w.addPackage("bb", "example.other", definition(national, `{"path":"Patient.name","min":1,"max":"*"}`))
+
+	const good = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]},"birthDate":"2000-01-01"}`
+	const bad = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]}}`
+	const unnamed = `{"resourceType":"Patient"}`
+	validate := func(tenant, query, body, want string) {
+		t.Helper()
+		r := w.want(w.do("POST", "/"+tenant+"/fhir/Patient/$validate"+query, body), 200)
+		var got []string
+		for _, i := range r.json(t)["issue"].([]any) {
+			if i := i.(map[string]any); i["severity"] != "information" {
+				got = append(got, fmt.Sprint(i["severity"], " ", i["code"], " ", i["expression"]))
+			}
+		}
+		if strings.Join(got, "\n") != want {
+			t.Errorf("%s%s %s: %q, want %q: %s", tenant, query, body, got, want, r.body)
+		}
+	}
+	for range 2 { // the second time from memory
+		validate("aa", "", good, "")
+		validate("aa", "", bad, "error invalid [Patient.birthDate]")
+		validate("aa", "?profile="+national, unnamed, "error invalid [Patient.birthDate]")
+		validate("aa", "?profile="+national+"%7C1.0", unnamed, "error invalid [Patient.birthDate]")
+		validate("aa", "", unnamed, "")
+		validate("aa", "", strings.Replace(good, "}", `},"gender":"male"`, 1), "warning not-supported [Patient.gender]")
+		validate("aa", "", strings.Replace(bad, "}", `},"gender":"x"`, 1), "error invalid [Patient.gender]\nwarning incomplete <nil>")
+		// The same address means something else for another tenant.
+		validate("bb", "", good, "error invalid [Patient.name]")
+	}
+	w.want(w.do("POST", "/aa/fhir/Patient/$validate?profile="+national+"%7C2.0", unnamed), 400)
+
+	// Normally such a record is saved. The tenant can choose to refuse it.
+	w.want(w.do("POST", "/aa/fhir/Patient", bad), 201)
+	if err := store.RefuseProfileErrors(t.Context(), w.admin, "aa", true); err != nil {
+		t.Fatal(err)
+	}
+	before := w.count(`SELECT count(*) FROM resource`)
+	if r := w.want(w.do("POST", "/aa/fhir/Patient", bad), 422); !strings.Contains(string(r.body), "Patient.birthDate") {
+		t.Errorf("it doesn't say what is wrong: %s", r.body)
+	}
+	w.want(w.do("PUT", "/aa/fhir/Patient/x", strings.Replace(bad, "{", `{"id":"x",`, 1)), 422)
+	if r := w.bundle("transaction", entry("", "POST", "Patient", good), entry("", "POST", "Patient", bad)); r.StatusCode != 422 || !strings.Contains(string(r.body), "Bundle.entry[1].resource.birthDate") {
+		t.Errorf("transaction: status %d: %s", r.StatusCode, r.body)
+	}
+	if n := w.count(`SELECT count(*) FROM resource`); n != before {
+		t.Errorf("%d refused records were saved", n-before)
+	}
+	w.want(w.do("POST", "/aa/fhir/Patient", good), 201)
+	w.want(w.do("POST", "/aa/fhir/Patient", unnamed), 201)
+	w.want(w.do("POST", "/aa/fhir/Patient", strings.Replace(bad, "national", "unknown", 1)), 201)
+	w.want(w.do("POST", "/bb/fhir/Patient", good), 201)
+
+	// A change of packages works at once, also for what is in memory.
+	if err := store.StopPackage(t.Context(), w.admin, "aa", packages.ID{Name: "example.national", Version: "1.0.0"}); err != nil {
+		t.Fatal(err)
+	}
+	w.want(w.do("POST", "/aa/fhir/Patient", bad), 201)
+	w.want(w.do("POST", "/aa/fhir/Patient/$validate?profile="+national, unnamed), 400)
+	if n := w.count(`SELECT count(*) FROM audit_event WHERE action = 'package-check'`); n != 1 {
+		t.Errorf("the audit has %d changes of the setting, want 1", n)
+	}
 }

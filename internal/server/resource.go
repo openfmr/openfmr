@@ -15,6 +15,9 @@ import (
 )
 
 func (s *Server) create(r *request, tx *store.Tx) (*response, error) {
+	if err := followsProfiles(r, tx); err != nil {
+		return nil, err
+	}
 	record, err := tx.Create(r.Context(), r.action.typ, r.newID, r.document)
 	if err != nil {
 		return nil, err
@@ -29,6 +32,9 @@ func (s *Server) update(r *request, tx *store.Tx) (*response, error) {
 	}
 	if r.document.Object["id"] != r.action.id {
 		return nil, &problem{http.StatusBadRequest, "invalid", "the id in the body must match the id in the address", nil}
+	}
+	if err := followsProfiles(r, tx); err != nil {
+		return nil, err
 	}
 	record, created, err := tx.Update(r.Context(), r.action.typ, r.action.id, r.document, want)
 	if err != nil {

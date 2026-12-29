@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/store"
@@ -14,45 +13,134 @@ import (
 // is valid; any other status means that it could not be checked.
 // See https://hl7.org/fhir/R4/resource-operation-validate.html
 
-const baseProfiles = "http://hl7.org/fhir/StructureDefinition/"
+// validation is what a $validate request asks for, and what was found before the profiles are checked.
+type validation struct {
+	resource fhir.Object
+	profiles []string // that the caller named
+	problems []fhir.Issue
+}
 
-// readValidate reads and checks the resource, before a transaction starts.
+// readValidate reads the resource and checks it against FHIR itself, before a transaction starts.
 func readValidate(r *request) error {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return badRequest("invalid", "the parameters could not be read")
 	}
+	v := &r.validation
 	for name, values := range query {
 		for _, value := range values {
 			if name == "_format" {
 				continue
 			}
-			if err := checkOption(r.action.typ, name, value); err != nil {
+			if err := v.option(r.action.typ, name, value); err != nil {
 				return err
 			}
 		}
 	}
-	o, err := readObject(r)
-	if err != nil {
+	if v.resource, err = readObject(r); err != nil {
 		return err
 	}
-	if o["resourceType"] == "Parameters" {
-		if o, err = fromParameters(r.action.typ, o); err != nil {
+	if v.resource["resourceType"] == "Parameters" {
+		if err := v.parameters(r.action.typ, v.resource); err != nil {
 			return err
 		}
 	}
-	_, problems := check(r, o)
-	r.findings = findings(r.action.typ, o, problems)
+	_, v.problems = check(r, v.resource)
 	return nil
 }
 
-func (s *Server) validate(r *request, _ *store.Tx) (*response, error) {
-	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": r.findings})
+func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
+	v := &r.validation
+	list, broken := []any{}, false
+	for _, p := range v.problems {
+		severity, code := "error", "invalid"
+		if p.Local { // the resource is valid, but saving it here would fail
+			severity, code = "warning", "business-rule"
+		}
+		broken = broken || !p.Local
+		list = append(list, finding(severity, code, p.Path+" "+p.Message, p.Path))
+	}
+	note := "checked against the base FHIR R4 (4.0.1) definitions"
+	switch profiles := append(fhir.Claims(v.resource), v.profiles...); {
+	case len(profiles) == 0:
+		note += "; the resource names no profile, so none was checked"
+	case broken: // a profile builds on FHIR, so its answers would mislead
+		list = append(list, finding("warning", "incomplete", "profiles are checked after these problems are corrected"))
+	default:
+		found, err := s.profiles(r, tx, v)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, found...)
+		note += " and the profiles that are named"
+	}
+	if len(list) >= fhir.MaxIssues {
+		list = append(list[:fhir.MaxIssues], finding("warning", "incomplete",
+			fmt.Sprintf("only the first %d problems are listed; correct them and check again", fhir.MaxIssues)))
+	}
+	list = append(list, finding("information", "informational",
+		note+"; codes from lists that are not in FHIR or in the packages in use, such as SNOMED CT, LOINC and ICD, were not checked"))
+	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": list})
 	return &response{status: http.StatusOK, body: body}, err
 }
 
-// fromParameters returns the resource inside a Parameters resource, and checks the options beside it.
-func fromParameters(typ string, o fhir.Object) (found fhir.Object, err error) {
+// profiles checks the resource against profiles from the tenant's packages.
+func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []any, err error) {
+	library, err := tx.Library(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	for _, url := range v.profiles {
+		// FHIR requires an error here, because leaving it out would make the resource look valid.
+		if p, err := library.Profile(url); err != nil {
+			return nil, err
+		} else if p == nil {
+			return nil, badRequest("not-supported", "this profile is not in the packages that this organisation uses")
+		}
+	}
+	found, err := fhir.CheckProfiles(v.resource, v.profiles, library)
+	for _, f := range found {
+		severity, code := "error", "invalid"
+		switch f.Level {
+		case fhir.Advice:
+			severity = "warning"
+		case fhir.Unchecked:
+			severity, code = "warning", "not-supported"
+		}
+		list = append(list, finding(severity, code, f.Path+" "+f.Message, f.Path))
+	}
+	return list, err
+}
+
+// followsProfiles refuses a record that breaks a profile it names, if the tenant wants that.
+// What can't be checked is no reason to refuse it.
+func followsProfiles(r *request, tx *store.Tx) error {
+	if !r.principal.Tenant.RefuseProfileErrors || len(fhir.Claims(r.document.Object)) == 0 {
+		return nil
+	}
+	library, err := tx.Library(r.Context())
+	if err != nil {
+		return err
+	}
+	found, err := fhir.CheckProfiles(r.document.Object, nil, library)
+	if err != nil {
+		return err
+	}
+	var issues []fhir.Issue
+	for _, f := range found {
+		if f.Level == fhir.Broken && len(issues) < fhir.MaxIssues {
+			issues = append(issues, f.Issue)
+		}
+	}
+	if len(issues) > 0 {
+		return &problem{http.StatusUnprocessableEntity, "invalid", "the resource breaks a profile that it names", issues}
+	}
+	return nil
+}
+
+// parameters reads the resource inside a Parameters resource, and the options beside it.
+func (v *validation) parameters(typ string, o fhir.Object) error {
+	var found fhir.Object
 	oneResource := badRequest("invalid", "Parameters must hold one resource, in the parameter named resource")
 	list, _ := o["parameter"].([]any)
 	for _, p := range list {
@@ -61,7 +149,7 @@ func fromParameters(typ string, o fhir.Object) (found fhir.Object, err error) {
 		if name == "resource" {
 			resource, ok := p["resource"].(fhir.Object)
 			if !ok || found != nil {
-				return nil, oneResource
+				return oneResource
 			}
 			found = resource
 			continue
@@ -72,56 +160,31 @@ func fromParameters(typ string, o fhir.Object) (found fhir.Object, err error) {
 				value = s
 			}
 		}
-		if err := checkOption(typ, name, value); err != nil {
-			return nil, err
+		if err := v.option(typ, name, value); err != nil {
+			return err
 		}
 	}
 	if found == nil {
-		return nil, oneResource
+		return oneResource
 	}
-	return found, nil
+	v.resource = found
+	return nil
 }
 
-// checkOption refuses what the server can't do yet. FHIR requires an error for a profile that
-// can't be checked, because leaving it out would make the resource look valid.
-func checkOption(typ, name, value string) error {
+func (v *validation) option(typ, name, value string) error {
 	switch name {
 	case "profile":
-		if isBaseProfile(typ, value) {
-			return nil
+		if !fhir.IsCoreProfile(typ, value) {
+			v.profiles = append(v.profiles, value)
 		}
-		return badRequest("not-supported", "the server can't check this profile yet, only the base FHIR R4 definition of "+typ)
+		if len(v.profiles) > 10 {
+			return badRequest("too-costly", "name at most 10 profiles")
+		}
+		return nil
 	case "mode":
 		return badRequest("not-supported", "mode is not supported yet; leave it out for a general check")
 	}
 	return badRequest("not-supported", "$validate only supports the parameters resource and profile")
-}
-
-func isBaseProfile(typ, url string) bool {
-	url, version, versioned := strings.Cut(url, "|")
-	return url == baseProfiles+typ && (!versioned || version == "4.0.1")
-}
-
-// findings lists the problems, and always says what was not checked.
-func findings(typ string, o fhir.Object, problems []fhir.Issue) []any {
-	list := []any{}
-	for _, p := range problems {
-		severity, code := "error", "invalid"
-		if p.Local { // the resource is valid, but saving it here would fail
-			severity, code = "warning", "business-rule"
-		}
-		list = append(list, finding(severity, code, p.Path+" "+p.Message, p.Path))
-	}
-	if len(problems) >= fhir.MaxIssues {
-		list = append(list, finding("warning", "incomplete",
-			fmt.Sprintf("only the first %d problems are listed; correct them and check again", fhir.MaxIssues)))
-	}
-	if claims := otherProfiles(typ, o); len(claims) > 0 {
-		list = append(list, finding("warning", "not-supported",
-			"the resource names a profile that was not checked", claims[:min(len(claims), fhir.MaxIssues)]...))
-	}
-	return append(list, finding("information", "informational",
-		"checked against the base FHIR R4 (4.0.1) definitions; profiles, and codes from systems outside FHIR such as SNOMED CT, LOINC and ICD, were not checked"))
 }
 
 func finding(severity, code, text string, paths ...string) fhir.Object {
@@ -130,30 +193,6 @@ func finding(severity, code, text string, paths ...string) fhir.Object {
 		o["expression"] = paths
 	}
 	return o
-}
-
-// otherProfiles returns where a resource, or one inside it, says that it follows a profile.
-func otherProfiles(path string, o fhir.Object) (paths []string) {
-	typ, _ := o["resourceType"].(string)
-	meta, _ := o["meta"].(fhir.Object)
-	list, _ := meta["profile"].([]any)
-	for i, p := range list {
-		if p, ok := p.(string); ok && !isBaseProfile(typ, p) {
-			paths = append(paths, fmt.Sprintf("%s.meta.profile[%d]", path, i))
-		}
-	}
-	contained, _ := o["contained"].([]any)
-	for i, c := range contained {
-		c, _ := c.(fhir.Object)
-		paths = append(paths, otherProfiles(fmt.Sprintf("%s.contained[%d]", path, i), c)...)
-	}
-	entries, _ := o["entry"].([]any)
-	for i, e := range entries {
-		e, _ := e.(fhir.Object)
-		resource, _ := e["resource"].(fhir.Object)
-		paths = append(paths, otherProfiles(fmt.Sprintf("%s.entry[%d].resource", path, i), resource)...)
-	}
-	return paths
 }
 
 func badRequest(code, message string) *problem {

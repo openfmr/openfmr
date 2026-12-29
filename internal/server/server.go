@@ -66,8 +66,9 @@ type request struct {
 	action    action
 	document  store.Document // the checked body of a create or update
 	form      url.Values     // the parameters of a search
-	findings  []any          // what $validate found
 	newID     string         // the id for a create in a transaction, where other entries refer to it
+
+	validation validation // what $validate works on
 }
 
 // action is what the caller wants to do. It decides the permission and is written to the audit record.
