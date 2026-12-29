@@ -1,6 +1,6 @@
 # 0003: How records are held in memory
 
-- **Status:** Draft, for review
+- **Status:** Built. The engine holds records as `map[string]any`
 - **Date:** 2026-12-29
 - **Question:** Should the engine hold FHIR records in a typed form instead of `map[string]any`, to be faster and lighter?
 
