@@ -77,7 +77,13 @@ func runVersion(_ context.Context, _ []string, out io.Writer) error {
 	return nil
 }
 
+// release is the version of a published build. The build sets it.
+var release string
+
 func version() string {
+	if release != "" {
+		return release
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}

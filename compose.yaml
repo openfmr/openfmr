@@ -1,0 +1,25 @@
+# Starts OpenFMR for development, with made-up data only: docker compose up
+# Anyone on this computer can log in. To run a real server, see README.md.
+name: openfmr
+services:
+  openfmr:
+    build: .
+    image: openfmr:dev
+    command: ["dev", "-container", "-port", "${OPENFMR_PORT:-8080}"]
+    environment:
+      OPENFMR_ADMIN_DATABASE_URL: postgres://postgres:openfmr-dev@postgres:5432/postgres
+    # 127.0.0.1 keeps it private to this computer. Don't remove it.
+    ports: ["127.0.0.1:${OPENFMR_PORT:-8080}:${OPENFMR_PORT:-8080}"]
+    depends_on:
+      postgres: { condition: service_healthy }
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: openfmr-dev
+    volumes: ["data:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-U", "postgres", "-h", "127.0.0.1"]
+      interval: 1s
+      retries: 60
+volumes:
+  data:

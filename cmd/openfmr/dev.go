@@ -31,17 +31,23 @@ const (
 )
 
 // runDev starts everything a developer needs: PostgreSQL in Docker, a tenant, a login
-// server that trusts everyone, and the FHIR server. It only listens on this computer.
+// server that trusts everyone, and the FHIR server. It only listens on this computer, or
+// with -container on the container's network, from where compose.yaml passes it on to this computer.
 func runDev(ctx context.Context, args []string, out io.Writer) error {
 	flags := flag.NewFlagSet("dev", flag.ContinueOnError)
 	flags.SetOutput(out)
 	port := flags.Int("port", 8080, "port to listen on")
+	container := flags.Bool("container", false, "listen on every address; only for compose.yaml, which keeps it on this computer")
 	if err := flags.Parse(args); errors.Is(err, flag.ErrHelp) {
 		return nil
 	} else if err != nil {
 		return errUsage
 	}
-	listener, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", *port))
+	host := "127.0.0.1"
+	if *container {
+		host = ""
+	}
+	listener, err := net.Listen("tcp", fmt.Sprintf("%s:%d", host, *port))
 	if err != nil {
 		return fmt.Errorf("%w (choose another port with -port)", err)
 	}
@@ -66,7 +72,7 @@ func runDev(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 
-	publicURL := "http://" + listener.Addr().String()
+	publicURL := fmt.Sprintf("http://127.0.0.1:%d", listener.Addr().(*net.TCPAddr).Port)
 	if err := prepareDevTenant(ctx, ownerURL, publicURL); err != nil {
 		return err
 	}
