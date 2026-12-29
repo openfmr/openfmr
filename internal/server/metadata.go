@@ -14,7 +14,7 @@ func (s *Server) metadata(r *request) *response {
 		return problemResponse(errOnlyJSON)
 	}
 	interactions := []any{}
-	for _, code := range []string{"create", "read", "vread", "update", "delete", "history-instance", "search-type"} {
+	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
 	}
 	resources := []any{}
@@ -45,10 +45,10 @@ func (s *Server) metadata(r *request) *response {
 			"versioning":        "versioned-update",
 			"readHistory":       true,
 			"updateCreate":      true,
-			"conditionalCreate": false,
+			"conditionalCreate": true,
 			"conditionalRead":   "not-match",
-			"conditionalUpdate": false,
-			"conditionalDelete": "not-supported",
+			"conditionalUpdate": true,
+			"conditionalDelete": "single",
 			"referencePolicy":   []any{"literal"},
 			"searchParam":       params,
 			"operation": []any{fhir.Object{
@@ -78,6 +78,7 @@ func (s *Server) metadata(r *request) *response {
 		"kind":         "instance",
 		"fhirVersion":  "4.0.1",
 		"format":       []any{"json"},
+		"patchFormat":  []any{"application/json-patch+json"},
 		"software":     fhir.Object{"name": "OpenFMR", "version": s.version},
 		"implementation": fhir.Object{
 			"description": "OpenFMR FHIR server",

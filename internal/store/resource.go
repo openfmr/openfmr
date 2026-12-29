@@ -41,6 +41,13 @@ type Document struct {
 	Object   fhir.Object
 	Patients []string // ids of the local patients it refers to; they must exist
 	Values   *search.Values
+	Patch    bool // it was made by changing parts of the saved one
+}
+
+// LockCondition makes other transactions that lock the same conditions wait until this one ends.
+func (t *Tx) LockCondition(ctx context.Context, key string) error {
+	_, err := t.tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, $2))`, key, t.tenant)
+	return err
 }
 
 // Create saves a new resource. The id must come from [NewID], or be empty to choose one here.
@@ -70,6 +77,9 @@ func (t *Tx) Create(ctx context.Context, resourceType, id string, d Document) (R
 // answer would show which ids are in use by records that they can't see.
 func (t *Tx) Update(ctx context.Context, resourceType, id string, d Document, ifMatch *int64) (r Record, created bool, err error) {
 	r = Record{Type: resourceType, ID: id, Method: "PUT"}
+	if d.Patch {
+		r.Method = "PATCH"
+	}
 	if err := t.mayWrite(resourceType); err != nil {
 		return r, false, err
 	}

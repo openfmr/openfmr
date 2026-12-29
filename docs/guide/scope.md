@@ -4,7 +4,7 @@ OpenFMR is an **engine**: it stores, checks, finds and protects health records. 
 
 ## Ready
 
-Saving, changing and deleting records with every version kept; [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request, kept as long as you choose; [backup, and export and restore of one organisation](backup.md); [loading national packages](packages.md); [import and export of many records](bulk.md) in FHIR's own format; [managing organisations, logins and access over the web](manage.md); [telling your program when a record changes](notify.md); [checking codes with a terminology server](terminology.md).
+Saving, changing and deleting records with every version kept, also [only a part, or by a search](changes.md); [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request, kept as long as you choose; [backup, and export and restore of one organisation](backup.md); [loading national packages](packages.md); [import and export of many records](bulk.md) in FHIR's own format; [managing organisations, logins and access over the web](manage.md); [telling your program when a record changes](notify.md); [checking codes with a terminology server](terminology.md).
 
 ## Needed, and being built
 

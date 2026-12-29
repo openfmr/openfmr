@@ -125,7 +125,7 @@ func TestTransactionIsAllOrNothing(t *testing.T) {
 		"same record twice": {change, 400, "only once"},
 		"other server":      {entry("", "GET", "https://other.example.org/Patient/1", ""), 400, "Bundle.entry[2]"},
 		"no resource":       {entry("", "POST", "Patient", ""), 400, "Bundle.entry[2]"},
-		"conditional":       {entry("", "POST", "Patient", patient, `,"ifNoneExist":"name=x"`), 400, "Bundle.entry[2]"},
+		"conditional":       {entry("", "POST", "Patient", patient, `,"ifNoneExist":"_count=1"`), 400, "Bundle.entry[2]"},
 		"bundle in bundle":  {entry("", "POST", "", `{"resourceType":"Bundle","type":"batch"}`), 400, "Bundle.entry[2]"},
 		"unknown search":    {entry("", "GET", "Patient?nme=x", ""), 400, "Bundle.entry[2]"},
 	} {

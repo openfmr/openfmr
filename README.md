@@ -54,6 +54,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - [Managing tenants, login servers and access over an API](docs/guide/manage.md) that runs apart from the FHIR server, with every change in the audit
 - [Telling your program when a record changes](docs/guide/notify.md), with signed messages that have ids but no health data
 - [Checking codes](docs/guide/terminology.md) from SNOMED CT, LOINC or ICD with a terminology server of your choice
+- [Create only if it doesn't exist, change only a part](docs/guide/changes.md), and change or delete by a search, without creating duplicates
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What comes next

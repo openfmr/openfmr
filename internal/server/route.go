@@ -55,6 +55,19 @@ func route(r *request) (action, error) {
 			a.name, a.permission, a.run = "search", auth.Search, (*Server).search
 			return a, nil
 		}
+		if r.URL.RawQuery != "" { // the record is given by a search
+			switch method {
+			case "PUT":
+				a.name, a.permission, a.run, a.conditional = "update", auth.Update, (*Server).update, true
+				return a, nil
+			case "DELETE":
+				a.name, a.permission, a.run, a.conditional = "delete", auth.Delete, (*Server).delete, true
+				return a, nil
+			case "PATCH":
+				a.name, a.permission, a.run, a.conditional = "patch", auth.Update, (*Server).update, true
+				return a, nil
+			}
+		}
 	case len(parts) == 2:
 		switch method {
 		case "GET":
@@ -65,6 +78,9 @@ func route(r *request) (action, error) {
 			return a, nil
 		case "DELETE":
 			a.name, a.permission, a.run = "delete", auth.Delete, (*Server).delete
+			return a, nil
+		case "PATCH":
+			a.name, a.permission, a.run = "patch", auth.Update, (*Server).update
 			return a, nil
 		}
 	case len(parts) == 3 && parts[2] == "_history":
@@ -109,8 +125,13 @@ func checkFormat(r *request) error {
 			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/fhir+json", nil}
 		}
 	}
-	if r.Header.Get("If-None-Exist") != "" {
-		return &problem{http.StatusNotImplemented, "not-supported", "conditional create is not built yet", nil}
+	if r.Method == "PATCH" {
+		if typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); typ != "application/json-patch+json" {
+			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/json-patch+json", nil}
+		}
+	}
+	if r.Header.Get("If-None-Exist") != "" && r.action.name != "create" {
+		return badRequest("not-supported", "If-None-Exist only works when a record is created with POST")
 	}
 	return nil
 }

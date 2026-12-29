@@ -35,6 +35,30 @@
     }
   },
   {
+    "about": "Create a patient, but only if nobody has this number yet",
+    "request": {
+      "method": "POST", "path": "Patient", "headers": { "If-None-Exist": "identifier=http://example.org/mrn|1001" },
+      "body": { "resourceType": "Patient", "identifier": [{ "system": "http://example.org/mrn", "value": "1001" }] }
+    },
+    "answer": { "status": 201, "headers": { "ETag": "W/\"1\"" }, "body": { "resourceType": "Patient" } }
+  },
+  {
+    "about": "The same again. Nothing is saved, and the answer is the patient who exists",
+    "request": {
+      "method": "POST", "path": "Patient", "headers": { "If-None-Exist": "identifier=http://example.org/mrn|1001" },
+      "body": { "resourceType": "Patient", "identifier": [{ "system": "http://example.org/mrn", "value": "1001" }] }
+    },
+    "answer": { "status": 200, "headers": { "ETag": "W/\"1\"" }, "body": { "resourceType": "Patient" } }
+  },
+  {
+    "about": "Change only a part, and find the patient by the number",
+    "request": {
+      "method": "PATCH", "path": "Patient?identifier=http://example.org/mrn%7C1001", "headers": { "Content-Type": "application/json-patch+json" },
+      "body": [{ "op": "add", "path": "/active", "value": true }]
+    },
+    "answer": { "status": 200, "headers": { "ETag": "W/\"2\"" }, "body": { "active": true, "meta": { "versionId": "2" } } }
+  },
+  {
     "about": "Save a test result",
     "request": {
       "method": "PUT", "path": "Observation/hb",

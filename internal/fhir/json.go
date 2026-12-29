@@ -26,6 +26,18 @@ type Object = map[string]any
 // could change the meaning of a record: repeated names and bad text are errors.
 // Error messages never repeat the content, which may be about a patient.
 func Parse(b []byte) (Object, error) {
+	v, err := parse(b)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := v.(Object)
+	if !ok {
+		return nil, errors.New("the body must be a JSON object")
+	}
+	return o, nil
+}
+
+func parse(b []byte) (any, error) {
 	if !utf8.Valid(b) {
 		return nil, errors.New("the body is not valid UTF-8 text")
 	}
@@ -42,11 +54,7 @@ func Parse(b []byte) (Object, error) {
 	if _, err := d.Token(); !errors.Is(err, io.EOF) {
 		return nil, errors.New("there is extra content after the resource")
 	}
-	o, ok := v.(Object)
-	if !ok {
-		return nil, errors.New("the body must be a JSON object")
-	}
-	return o, nil
+	return v, nil
 }
 
 // PostgreSQL can't store this character.
