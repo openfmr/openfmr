@@ -6,7 +6,8 @@ cd "$(dirname "$0")/.."
 
 for version in 16 18; do
 	name="openfmr-test-$version-$$"
-	docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "postgres:$version-alpine" >/dev/null
+	# Nothing here has to survive a power cut, so PostgreSQL need not wait for the disk.
+	docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 "postgres:$version-alpine" -c fsync=off >/dev/null
 	trap 'docker rm -fv "$name" >/dev/null 2>&1' EXIT INT TERM
 	# During first start PostgreSQL does not listen on TCP, so this waits for the real start.
 	until docker exec "$name" pg_isready -q -U postgres -h 127.0.0.1; do sleep 1; done
