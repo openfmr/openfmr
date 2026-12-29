@@ -489,7 +489,7 @@ HAPI was much faster with transaction bundles, at about 100 to 190 creates per s
 - **Paging** continues after the last resource of the previous page, not with `OFFSET`. The cursor holds only that resource's FHIR id and sort time. It is not signed and not trusted: each page runs the whole search and all access checks again, so a changed cursor can only skip or repeat records the caller may already see. Totals are only calculated when asked for.
 - **Unknown parameters are refused**, never ignored. FHIR allows ignoring them, but then a spelling mistake would return every patient.
 
-A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. The server refuses to start before then, so a search never returns incomplete results. `openfmr migrate` does this work, and the server must be stopped while it runs.
+A new search parameter, or one whose `promoted_as` changes, stays in `building` until existing resources are indexed. The server refuses to start before then, so a search never returns incomplete results. `openfmr migrate` does this work, and the server must be stopped while it runs. Search parameters from packages are prepared [while the server runs](0005-search-parameters-from-packages.md).
 
 ### Bulk export and import
 

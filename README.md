@@ -49,6 +49,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - [Limiting users and apps to some patients](docs/guide/access.md), or a ward to the patients who are there now. Everything else stays hidden, also from searches, totals and history
 - An audit record for every request from an identified caller, saved before the answer is sent
 - [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and [checking records against them](docs/guide/validation.md#national-profiles)
+- [Searching by what a package defines](docs/guide/packages.md#search-by-what-a-package-defines), such as an extension of your country, without stopping the server
 - [Export and restore of one tenant](docs/guide/backup.md), with every version, access rule and audit record, and a choice of how long to keep the audit
 - [Import and export of many records](docs/guide/bulk.md) as NDJSON files. The export follows the FHIR Bulk Data standard
 - [Managing tenants, login servers and access over an API](docs/guide/manage.md) that runs apart from the FHIR server, with every change in the audit

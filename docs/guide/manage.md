@@ -67,6 +67,7 @@ They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.jso
 | `PATCH` `DELETE` `/tenants/{slug}/webhooks/{name}`, `POST` `.../retry` | Changes or removes one, or sends again what failed |
 | `GET` `/packages`, `/tenants/{slug}/packages` | Lists [packages](packages.md) |
 | `PUT` `DELETE` `/tenants/{slug}/packages/{name@version}` | Uses a package, or stops |
+| `GET` `/tenants/{slug}/search-parameters` | Lists what can be [searched because of packages](packages.md#search-by-what-a-package-defines), and whether it is ready |
 
 - `"suspended": true` stops an organisation from the next request on. Nothing is deleted, and `false` starts it again.
 - Changes count from the next request.
