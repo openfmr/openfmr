@@ -339,7 +339,7 @@ func randomCondition(r *rand.Rand, all []obs) condition {
 			condition{"value-string:contains=0%", func(o obs) bool { return o.text == "50% done" }},
 			condition{"value-string=नकारा", func(o obs) bool { return o.text == "नकारात्मक" }},
 			condition{"_id=" + one.id + "," + two.id, func(o obs) bool { return o.id == one.id || o.id == two.id }},
-			condition{"_lastUpdated=gt" + one.updated.Format(time.RFC3339Nano), func(o obs) bool { return o.updated.After(one.updated) }},
+			condition{"_lastUpdated=gt" + one.updated.Format("2006-01-02T15:04:05.000Z07:00"), func(o obs) bool { return o.updated.After(one.updated) }},
 		)
 	}
 }

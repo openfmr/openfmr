@@ -75,6 +75,8 @@ var oneRow = []string{
 var readOnly = []string{
 	`INSERT INTO access_user (tenant_id, issuer, subject, all_patients) VALUES (1, 'https://login.example.org', 's', false)`,
 	`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, (SELECT max(user_id) FROM access_user), rid FROM resource`,
+	`WITH p AS (INSERT INTO package (name, version, title, fhir_version, checksum) VALUES ('x', '1', '', '4.0.1', '') RETURNING package_id)
+		INSERT INTO tenant_package (tenant_id, package_id, chosen) SELECT 1, package_id, true FROM p`,
 }
 
 func TestTenantsCannotReachEachOther(t *testing.T) {

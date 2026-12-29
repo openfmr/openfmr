@@ -6,10 +6,11 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 
 | Folder | What it does |
 |---|---|
-| `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `access`, `serve`, `version` |
+| `cmd/openfmr` | The commands: `dev`, `migrate`, `tenant`, `access`, `package`, `serve`, `version` |
 | `internal/server` | Turns HTTP requests into actions, and results into answers |
 | `internal/auth` | Checks tokens and what they allow |
 | `internal/fhir` | Reads FHIR JSON and checks it against the official definitions |
+| `internal/packages` | Reads [FHIR packages](packages.md), the files with national profiles and code lists |
 | `internal/search` | Knows the search parameters: reads their values from a record, and understands a search request |
 | `internal/store` | Reads and writes tenant data. The only package that does |
 | `internal/database` | Creates roles, tables and tenants. Never used while serving |

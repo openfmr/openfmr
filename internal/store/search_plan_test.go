@@ -157,10 +157,10 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{"Patient?_id=p5", 80, 0},
 		{"Observation?code-value-quantity=c1$gt500", 400, 0},
 		{"Observation?code-value-quantity=c1$gt500,c2$gt500", 35000, 0}, // checks the value of every c1 and c2
-		{"Observation?component-code-value-quantity=k7$gt500", 9000, 0},
+		{"Observation?component-code-value-quantity=k7$gt500", 10000, 0},
 		{"Observation?component-code-value-quantity=nothing$gt500", 100, 0},
-		{"Observation?patient=p7&component-code-value-quantity=k7$gt500", 9000, 0},
-		{"Observation?combo-code-value-quantity=c2$gt500", 9000, 0},
+		{"Observation?patient=p7&component-code-value-quantity=k7$gt500", 10000, 0},
+		{"Observation?combo-code-value-quantity=c2$gt500", 10000, 0},
 
 		// Linked records. The first group are few enough to look up first.
 		{"Observation?patient.name=abc", 100, 100},

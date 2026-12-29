@@ -24,6 +24,7 @@ var commands = []command{
 	{"access", "Choose which patients a user or app may reach", runAccess},
 	{"dev", "Start everything on this computer, for development", runDev},
 	{"migrate", "Create or update the database", runMigrate},
+	{"package", "Add FHIR packages and choose which a tenant uses", runPackage},
 	{"serve", "Run the server", runServe},
 	{"tenant", "Create a tenant or register its login server", runTenant},
 	{"version", "Show the version", runVersion},

@@ -40,6 +40,7 @@ Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres &&
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/`, `user/` and `patient/` scopes
 - [Limiting users and apps to some patients](docs/guide/access.md). Everything else stays hidden, also from searches, totals and history
 - An audit record for every request from an identified caller, saved before the answer is sent
+- [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and choosing which ones a tenant uses. Records are not checked against them yet
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What does not work yet
@@ -60,7 +61,7 @@ Settings are environment variables. OpenFMR needs PostgreSQL 16 or newer.
 | Variable | Used by | Meaning |
 |---|---|---|
 | `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
-| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access` | Database address for the role `openfmr_owner` |
+| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package` | Database address for the role `openfmr_owner` |
 | `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
 | `OPENFMR_PUBLIC_URL` | `serve`, `migrate` | The address clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
