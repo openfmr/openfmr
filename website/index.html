@@ -80,9 +80,13 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 </dl>
 <div class="can">
 <div><h3>Checks every record</h3><p>Against HL7’s official definitions, before it is saved. A refused record gets a list of what is wrong and where.</p></div>
+<div><h3>Checks without saving</h3><p>Send a record to <code>$validate</code> to test your own system’s data. The answer also says what was not checked. <a href="https://github.com/openfmr/openfmr/blob/main/docs/guide/validation.md#check-without-saving">How to use it</a></p></div>
+<div><h3>Limits who sees which patients</h3><p>A person or an app can be limited to certain patients. All other patients’ records stay hidden, also from search results and totals. <a href="https://github.com/openfmr/openfmr/blob/main/docs/guide/access.md">How access works</a></p></div>
 <div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="https://github.com/openfmr/openfmr/blob/main/docs/guide/search.md">What you can search for</a></p></div>
+<div><h3>Follows links between records</h3><p>Find test results by the patient’s name, or patients by their test results, in one search.</p></div>
 <div><h3>Keeps every version</h3><p>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</p></div>
 <div><h3>Works in every script</h3><p>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</p></div>
+<div><h3>Uses the login you have</h3><p>It accepts tokens from any OpenID Connect login service, with SMART on FHIR permissions.</p></div>
 </div>
 </section>
 
@@ -92,7 +96,7 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <ol class="path">
 <li><h3>Who is asking?</h3><p>The token must come from a login service that this organisation has registered.</p></li>
 <li><h3>What may they do?</h3><p>The token lists the allowed actions for each record type.</p></li>
-<li><h3>Whose data?</h3><p>Only that organisation’s. PostgreSQL enforces this a second time.</p></li>
+<li><h3>Whose data?</h3><p>Only that organisation’s, which PostgreSQL enforces a second time. And only the patients this person or app may see.</p></li>
 <li><h3>Write it down</h3><p>Who asked, what for, and which patients were shown. If this can’t be saved, nothing is.</p></li>
 <li><h3>Answer</h3><p>Only after everything is safely stored.</p></li>
 </ol>
@@ -105,10 +109,10 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <p>Before the first release we will publish a speed test against other FHIR servers that anyone can run again. Until then, we make no claims about being faster.</p>
 </div>
 <ul>
-<li>Limiting a person to certain patients. Today, access covers the whole organisation</li>
+<li>Checks against national profiles, and code systems such as SNOMED CT and LOINC</li>
 <li>Import, export, and backup tools</li>
 <li>Several changes in one request (transactions)</li>
-<li>National profiles, and code systems such as SNOMED CT and LOINC</li>
+<li>Choosing who sees which patients on a screen, or by care team or department. Today it takes a command and a list of patients</li>
 <li>Notifications when a record changes</li>
 <li>An admin screen</li>
 </ul>
