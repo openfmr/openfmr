@@ -86,6 +86,7 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="/guide/search/">What you can search for</a></p></div>
 <div><h3>Follows links between records</h3><p>Find test results by the patient’s name, or patients by their test results, in one search.</p></div>
 <div><h3>Keeps every version</h3><p>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</p></div>
+<div><h3>Saves all or nothing</h3><p>A whole visit can be sent in one request. If one record is wrong, none is saved. <a href="/guide/transactions/">How it works</a></p></div>
 <div><h3>Works in every script</h3><p>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</p></div>
 <div><h3>Uses the login you have</h3><p>It accepts tokens from any OpenID Connect login service, with SMART on FHIR permissions.</p></div>
 <div><h3>Works with any language</h3><p>Every change to OpenFMR is tested with the same app in seven languages. <a href="/guide/samples/">Samples of requests and answers</a></p></div>
@@ -112,7 +113,6 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <p><a href="/guide/scope/">What is ready, and what to do until then</a></p>
 </div>
 <ol>
-<li>Several changes in one request: all are saved, or none</li>
 <li>Checks against the national profiles you load</li>
 <li>Backup, export and import, also for one organisation alone</li>
 <li>Managing organisations, logins and access over the web, also by care team or department</li>

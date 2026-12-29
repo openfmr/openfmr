@@ -99,5 +99,46 @@
     "about": "A record that does not exist, or that you may not see",
     "request": { "method": "GET", "path": "Patient/nobody" },
     "answer": { "status": 404, "body": { "resourceType": "OperationOutcome", "issue": [{ "code": "not-found" }] } }
+  },
+  {
+    "about": "Save a new patient and a result together. If one is refused, neither is saved. The path is empty: send it to the FHIR address itself",
+    "request": {
+      "method": "POST", "path": "",
+      "body": { "resourceType": "Bundle", "type": "transaction", "entry": [
+        {
+          "fullUrl": "urn:uuid:0b5f3a52-6d0e-4a3b-9a39-1f6f0c2f7a01",
+          "request": { "method": "POST", "url": "Patient" },
+          "resource": { "resourceType": "Patient", "name": [{ "family": "Example" }] }
+        },
+        {
+          "request": { "method": "POST", "url": "Observation" },
+          "resource": { "resourceType": "Observation", "status": "final", "code": { "text": "Pulse" }, "subject": { "reference": "urn:uuid:0b5f3a52-6d0e-4a3b-9a39-1f6f0c2f7a01" } }
+        }
+      ] }
+    },
+    "answer": {
+      "status": 200,
+      "body": { "resourceType": "Bundle", "type": "transaction-response", "entry": [
+        { "response": { "status": "201", "etag": "W/\"1\"" }, "resource": { "resourceType": "Patient" } },
+        { "response": { "status": "201", "etag": "W/\"1\"" }, "resource": { "resourceType": "Observation" } }
+      ] }
+    }
+  },
+  {
+    "about": "Several independent requests in one. Each has its own status",
+    "request": {
+      "method": "POST", "path": "",
+      "body": { "resourceType": "Bundle", "type": "batch", "entry": [
+        { "request": { "method": "GET", "url": "Patient/asha" } },
+        { "request": { "method": "GET", "url": "Patient/nobody" } }
+      ] }
+    },
+    "answer": {
+      "status": 200,
+      "body": { "resourceType": "Bundle", "type": "batch-response", "entry": [
+        { "response": { "status": "200" }, "resource": { "resourceType": "Patient", "id": "asha" } },
+        { "response": { "status": "404", "outcome": { "resourceType": "OperationOutcome" } } }
+      ] }
+    }
   }
 ]

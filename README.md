@@ -53,7 +53,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 
 ## What comes next
 
-Transactions, checks against national profiles, backup and import, managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
+Checks against national profiles, backup and import, managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
 
 **Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
 
@@ -62,7 +62,7 @@ Transactions, checks against national profiles, backup and import, managing tena
 They are on [openfmr.org/guide](https://openfmr.org/guide/), and here in [docs/guide](docs/guide):
 
 - **Begin:** [start](docs/guide/start.md), [how records fit together](docs/guide/records.md), [build a patient visit](docs/guide/visit.md)
-- **Build your app:** [search](docs/guide/search.md), [changes and errors](docs/guide/changes.md), [validation](docs/guide/validation.md)
+- **Build your app:** [search](docs/guide/search.md), [changes and errors](docs/guide/changes.md), [several changes in one request](docs/guide/transactions.md), [validation](docs/guide/validation.md)
 - **Protect it:** [login and permissions](docs/guide/login.md), [who sees which patients](docs/guide/access.md)
 - **Run it:** [on a server](docs/guide/server.md), [FHIR packages](docs/guide/packages.md)
 

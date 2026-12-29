@@ -30,6 +30,8 @@ A client updates a patient with `PUT /clinic/fhir/Patient/123`.
 6. The audit record is saved **in the same transaction**. If that fails, the update is undone.
 7. Only after the transaction is saved is the answer sent.
 
+A Bundle of several requests goes to `internal/server/bundle.go`. It runs the same steps for each entry, with the same permission checks and an audit record of its own.
+
 ## Follow one search
 
 `GET /clinic/fhir/Observation?patient=123&code=http://loinc.org|718-7` starts the same way. Then:
