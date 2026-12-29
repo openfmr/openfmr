@@ -258,9 +258,11 @@ func (e *exporter) users() error {
 func (e *exporter) events() error {
 	var v exportedEvent
 	return e.each(&e.n.Events, `
-		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query,
-			ARRAY(SELECT p.patient_id FROM audit_patient p WHERE p.tenant_id = $1 AND p.occurred_at = e.occurred_at AND p.audit_id = e.audit_id ORDER BY 1)
-		FROM audit_event e WHERE tenant_id = $1 ORDER BY occurred_at, audit_id`,
+		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query, coalesce(p.ids, '{}')
+		FROM audit_event e LEFT JOIN (
+			SELECT occurred_at, audit_id, array_agg(patient_id ORDER BY patient_id) AS ids FROM audit_patient WHERE tenant_id = $1 GROUP BY 1, 2
+		) p USING (occurred_at, audit_id)
+		WHERE e.tenant_id = $1 ORDER BY occurred_at, audit_id`,
 		[]any{&v.ID, &v.At, &v.RequestID, &v.Issuer, &v.Subject, &v.ClientID, &v.SourceIP, &v.Action, &v.Outcome, &v.Type, &v.Record, &v.Version, &v.Query, &v.Patients},
 		func() (line, error) { return line{Event: &v}, nil })
 }
@@ -383,6 +385,8 @@ type restorer struct {
 	zone   *time.Location
 	codec  *codec
 
+	analyzed bool // the records are in, and PostgreSQL knows how many
+
 	batch *pgx.Batch
 	size  int // of the texts in the batch
 }
@@ -407,6 +411,16 @@ func (r *restorer) flush() error {
 	}
 	err := r.tx.SendBatch(r.ctx, r.batch).Close()
 	r.batch, r.size = &pgx.Batch{}, 0
+	return err
+}
+
+// analyze makes PostgreSQL count the rows that this transaction added. Without that it takes
+// them for a few, picks the wrong index, and reads the whole tenant for every row.
+func (r *restorer) analyze(table string) error {
+	if err := r.flush(); err != nil {
+		return err
+	}
+	_, err := r.tx.Exec(r.ctx, `ANALYZE `+table)
 	return err
 }
 
@@ -435,6 +449,12 @@ func (r *restorer) line(l line) error {
 			x.Type, x.ID, x.Version, x.LastUpdated)
 	case l.Version != nil:
 		n.Versions++
+		if !r.analyzed {
+			if err := r.analyze("resource"); err != nil {
+				return err
+			}
+			r.analyzed = true
+		}
 		return r.version(l.Version)
 	case l.User != nil:
 		n.Users++
@@ -543,6 +563,9 @@ func (r *restorer) finish() error {
 	if r.done.ExportCounts != r.expected {
 		return errDamaged
 	}
+	if err := r.analyze("resource, resource_version"); err != nil {
+		return err
+	}
 	// Every record has all its versions, and the last one is the current one.
 	var wrong int
 	err := r.tx.QueryRow(r.ctx, `
@@ -575,7 +598,7 @@ func (r *restorer) finish() error {
 	slices.Sort(types)
 	for _, typ := range types {
 		for last, more := int64(0), true; more; {
-			n, err := t.reindexSome(r.ctx, typ, r.base, r.zone, &last)
+			n, err := t.reindexSome(r.ctx, typ, r.base, r.zone, &last, true)
 			if err != nil {
 				return err
 			}

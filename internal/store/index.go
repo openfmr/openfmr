@@ -40,11 +40,15 @@ type indexer struct {
 	patients map[string]int64 // row numbers of the patients it refers to
 }
 
-func (t *Tx) newIndexer(ctx context.Context, v *search.Values, patients map[string]int64) (*indexer, error) {
+func (t *Tx) prepareIndexer(ctx context.Context, v *search.Values, patients map[string]int64) (*indexer, error) {
 	systems, err := t.saveSystems(ctx, v)
 	if err != nil {
 		return nil, err
 	}
+	return newIndexer(v, systems, patients), nil
+}
+
+func newIndexer(v *search.Values, systems map[string]int, patients map[string]int64) *indexer {
 	x := &indexer{values: v, systems: systems, patients: patients}
 	if n, ok := patients[v.Patient]; ok {
 		x.patient = &n
@@ -62,17 +66,21 @@ func (t *Tx) newIndexer(ctx context.Context, v *search.Values, patients map[stri
 		n := systems[v.Codes[0].System]
 		x.system, x.code = &n, &v.Codes[0].Code
 	}
-	return x, nil
+	return x
 }
 
 // clearIndex removes a resource's rows from the index tables.
 func (t *Tx) clearIndex(ctx context.Context, rid int64) error {
 	batch := &pgx.Batch{}
+	t.queueClear(batch, rid)
+	return t.tx.SendBatch(ctx, batch).Close()
+}
+
+func (t *Tx) queueClear(batch *pgx.Batch, rid int64) {
 	for _, table := range []string{"resource_extra_code", "resource_compartment", "idx_token", "idx_string",
 		"idx_date", "idx_quantity", "idx_reference", "idx_uri"} {
 		batch.Queue(`DELETE FROM `+table+` WHERE tenant_id = $1 AND rid = $2`, t.tenant, rid)
 	}
-	return t.tx.SendBatch(ctx, batch).Close()
 }
 
 // compartment returns the row numbers of the patients whose record this resource is part of.
@@ -91,8 +99,16 @@ func (x *indexer) compartment(resourceType string, rid int64) []int64 {
 
 // saveIndex adds a resource's rows to the index tables.
 func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *indexer) error {
-	v, systems := x.values, x.systems
 	batch := &pgx.Batch{}
+	t.queueIndex(batch, rid, resourceType, x)
+	if batch.Len() == 0 {
+		return nil
+	}
+	return t.tx.SendBatch(ctx, batch).Close()
+}
+
+func (t *Tx) queueIndex(batch *pgx.Batch, rid int64, resourceType string, x *indexer) {
+	v, systems := x.values, x.systems
 	param := func(code string) int { return t.params.id(resourceType, code) }
 	for i, c := range v.Codes {
 		if i == 0 {
@@ -137,21 +153,21 @@ func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *i
 		batch.Queue(`INSERT INTO idx_uri (tenant_id, rid, param_id, uri) VALUES ($1, $2, $3, $4)`,
 			t.tenant, rid, param(x.Param), x.URI)
 	}
-	if batch.Len() == 0 {
-		return nil
-	}
-	return t.tx.SendBatch(ctx, batch).Close()
 }
 
-// saveSystems returns the number of every code system in v, adding new ones.
-func (t *Tx) saveSystems(ctx context.Context, v *search.Values) (map[string]int, error) {
+// saveSystems returns the number of every code system in the values, adding new ones.
+func (t *Tx) saveSystems(ctx context.Context, values ...*search.Values) (map[string]int, error) {
 	var uris []string
-	for _, x := range slices.Concat(v.Tokens, v.Codes) {
-		uris = append(uris, x.System)
+	for _, v := range values {
+		for _, x := range slices.Concat(v.Tokens, v.Codes) {
+			uris = append(uris, x.System)
+		}
+		for _, x := range v.Quantities {
+			uris = append(uris, x.System)
+		}
 	}
-	for _, x := range v.Quantities {
-		uris = append(uris, x.System)
-	}
+	slices.Sort(uris)
+	uris = slices.Compact(uris)
 	found, err := t.findSystems(ctx, uris)
 	if err != nil {
 		return nil, err
@@ -165,9 +181,7 @@ func (t *Tx) saveSystems(ctx context.Context, v *search.Values) (map[string]int,
 	if len(missing) == 0 {
 		return found, nil
 	}
-	// Always in the same order, so that two transactions can't wait for each other.
-	slices.Sort(missing)
-	missing = slices.Compact(missing)
+	// They are sorted, so that two transactions can't wait for each other.
 	if _, err := t.tx.Exec(ctx, `INSERT INTO search_system (tenant_id, uri) SELECT $1, u FROM unnest($2::text[]) WITH ORDINALITY x(u, n)
 		ORDER BY n ON CONFLICT DO NOTHING`, t.tenant, missing); err != nil {
 		return nil, err
