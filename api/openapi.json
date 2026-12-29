@@ -1,0 +1,74 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OpenFMR",
+    "version": "0",
+    "license": { "name": "Apache 2.0", "identifier": "Apache-2.0" },
+    "description": "Only what is not part of FHIR. Records, search, history and $validate follow the FHIR R4 standard: https://hl7.org/fhir/R4/http.html. Each server lists the FHIR features it has at /{tenant}/fhir/metadata."
+  },
+  "servers": [{ "url": "http://127.0.0.1:8080", "description": "Started with docker compose up" }],
+  "paths": {
+    "/livez": {
+      "get": {
+        "operationId": "live",
+        "summary": "Is the program running?",
+        "responses": { "200": { "$ref": "#/components/responses/Ok" } }
+      }
+    },
+    "/readyz": {
+      "get": {
+        "operationId": "ready",
+        "summary": "Can the server answer requests? It checks the database.",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Ok" },
+          "503": { "description": "The database can't be reached", "content": { "text/plain": { "schema": { "type": "string" } } } }
+        }
+      }
+    },
+    "/dev/token": {
+      "post": {
+        "operationId": "developmentToken",
+        "summary": "Get a token for testing",
+        "description": "Only with openfmr dev, and only from the same computer. A real server uses the tokens of your own OpenID Connect provider.",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "scope": { "type": "string", "description": "SMART on FHIR scopes", "default": "system/*.cruds", "examples": ["user/Patient.rs"] },
+                  "sub": { "type": "string", "description": "The user", "default": "developer" },
+                  "patient": { "type": "string", "description": "The id of the patient for patient/ scopes" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "A token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["access_token", "token_type", "expires_in"],
+                  "properties": {
+                    "access_token": { "type": "string" },
+                    "token_type": { "const": "Bearer" },
+                    "expires_in": { "type": "integer", "description": "Seconds" }
+                  }
+                }
+              }
+            }
+          },
+          "403": { "description": "Asked from another computer", "content": { "text/plain": { "schema": { "type": "string" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "responses": {
+      "Ok": { "description": "Yes", "content": { "text/plain": { "schema": { "const": "ok\n" } } } }
+    }
+  }
+}

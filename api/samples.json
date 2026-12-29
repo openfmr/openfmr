@@ -1,0 +1,103 @@
+[
+  {
+    "about": "Save a patient",
+    "request": {
+      "method": "PUT", "path": "Patient/asha",
+      "body": { "resourceType": "Patient", "id": "asha", "name": [{ "family": "Example", "given": ["Asha"] }] }
+    },
+    "answer": {
+      "status": 201, "headers": { "ETag": "W/\"1\"" },
+      "body": { "resourceType": "Patient", "id": "asha", "meta": { "versionId": "1" }, "name": [{ "family": "Example", "given": ["Asha"] }] }
+    }
+  },
+  {
+    "about": "Read it",
+    "request": { "method": "GET", "path": "Patient/asha" },
+    "answer": { "status": 200, "headers": { "ETag": "W/\"1\"" }, "body": { "resourceType": "Patient", "id": "asha" } }
+  },
+  {
+    "about": "Change it, and only if nobody else did first",
+    "request": {
+      "method": "PUT", "path": "Patient/asha", "headers": { "If-Match": "W/\"1\"" },
+      "body": { "resourceType": "Patient", "id": "asha", "active": true, "name": [{ "family": "Example", "given": ["Asha"] }] }
+    },
+    "answer": { "status": 200, "headers": { "ETag": "W/\"2\"" }, "body": { "active": true, "meta": { "versionId": "2" } } }
+  },
+  {
+    "about": "The same with an old version",
+    "request": {
+      "method": "PUT", "path": "Patient/asha", "headers": { "If-Match": "W/\"1\"" },
+      "body": { "resourceType": "Patient", "id": "asha", "active": false }
+    },
+    "answer": {
+      "status": 412,
+      "body": { "resourceType": "OperationOutcome", "issue": [{ "severity": "error", "code": "conflict", "diagnostics": "someone else changed this record; read it again first" }] }
+    }
+  },
+  {
+    "about": "Save a test result",
+    "request": {
+      "method": "PUT", "path": "Observation/hb",
+      "body": {
+        "resourceType": "Observation", "id": "hb", "status": "final",
+        "code": { "coding": [{ "system": "http://loinc.org", "code": "718-7" }] },
+        "subject": { "reference": "Patient/asha" }, "effectiveDateTime": "2026-01-02",
+        "valueQuantity": { "value": 13.5, "unit": "g/dL", "system": "http://unitsofmeasure.org", "code": "g/dL" }
+      }
+    },
+    "answer": { "status": 201, "body": { "resourceType": "Observation", "id": "hb" } }
+  },
+  {
+    "about": "Search for the patient's results, together with the patient",
+    "request": { "method": "GET", "path": "Observation?patient=asha&code=http://loinc.org%7C718-7&_include=Observation:subject" },
+    "answer": {
+      "status": 200,
+      "body": {
+        "resourceType": "Bundle", "type": "searchset",
+        "entry": [
+          { "resource": { "resourceType": "Observation", "id": "hb" }, "search": { "mode": "match" } },
+          { "resource": { "resourceType": "Patient", "id": "asha" }, "search": { "mode": "include" } }
+        ]
+      }
+    }
+  },
+  {
+    "about": "A record that breaks FHIR's rules",
+    "request": { "method": "POST", "path": "Patient", "body": { "resourceType": "Patient", "gender": "F" } },
+    "answer": {
+      "status": 422,
+      "body": {
+        "resourceType": "OperationOutcome",
+        "issue": [{ "severity": "error", "code": "invalid", "diagnostics": "Patient.gender must be one of: male, female, other, unknown", "expression": ["Patient.gender"] }]
+      }
+    }
+  },
+  {
+    "about": "The same check without saving. The status is 200 although the record is not valid",
+    "request": { "method": "POST", "path": "Patient/$validate", "body": { "resourceType": "Patient", "gender": "F" } },
+    "answer": {
+      "status": 200,
+      "body": { "resourceType": "OperationOutcome", "issue": [{ "severity": "error", "code": "invalid", "expression": ["Patient.gender"] }, { "severity": "information" }] }
+    }
+  },
+  {
+    "about": "A search parameter that does not exist",
+    "request": { "method": "GET", "path": "Patient?nmae=example" },
+    "answer": { "status": 400, "body": { "resourceType": "OperationOutcome", "issue": [{ "severity": "error" }] } }
+  },
+  {
+    "about": "Delete the result",
+    "request": { "method": "DELETE", "path": "Observation/hb" },
+    "answer": { "status": 204, "headers": { "ETag": "W/\"2\"" } }
+  },
+  {
+    "about": "Read it after that",
+    "request": { "method": "GET", "path": "Observation/hb" },
+    "answer": { "status": 410, "body": { "resourceType": "OperationOutcome", "issue": [{ "code": "deleted" }] } }
+  },
+  {
+    "about": "A record that does not exist, or that you may not see",
+    "request": { "method": "GET", "path": "Patient/nobody" },
+    "answer": { "status": 404, "body": { "resourceType": "OperationOutcome", "issue": [{ "code": "not-found" }] } }
+  }
+]

@@ -1,0 +1,14 @@
+# The API
+
+**Everything an application needs is here, over plain HTTP and JSON.** No product may use anything else, such as the engine's database or Go code.
+
+- **Records, search, history and `$validate`** follow [FHIR R4](https://hl7.org/fhir/R4/http.html), so existing FHIR libraries work. Each server lists what it can do at `/{tenant}/fhir/metadata`. Our limits are in the guides on [search](../docs/guide/search.md) and [validation](../docs/guide/validation.md).
+- **Everything else** is in [openapi.json](openapi.json). Tools for most languages can turn it into typed code.
+- **[samples.json](samples.json)** shows requests and their answers, to run in order on an empty tenant. An answer can hold more than the sample shows. You can test your own program against them before a server exists.
+
+Both files are tested against the real server by `internal/server/contract_test.go`, so they can't become wrong unnoticed.
+
+## Changing it
+
+1. Change these files first, in a pull request of their own, when other people will build on the feature. Mark samples of a feature that does not work yet with `"planned": true`; the test skips those.
+2. Adding is fine. Removing or changing something that clients use needs a new version and a line in the release notes.
