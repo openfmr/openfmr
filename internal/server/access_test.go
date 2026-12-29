@@ -76,7 +76,7 @@ func limitedCallers(t *testing.T, w *world, test func(t *testing.T, many bool)) 
 		{"long list", map[string]any{"scope": "user/*.cruds", "sub": "nurse"}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			defer func(was *testing.T) { w.t, w.token, store.MaxLinked = was, full, normal }(w.t)
+			defer func(was testing.TB) { w.t, w.token, store.MaxLinked = was, full, normal }(w.t)
 			w.t, w.token, store.MaxLinked = t, w.tokenWith(tt.claims), tt.most
 			test(t, tt.claims["patient"] == nil)
 		})

@@ -79,7 +79,10 @@ if err != nil {
 ## Everyday commands
 
 ```sh
-go run ./cmd/openfmr dev     # start everything
+docker compose up --build    # start everything
+go run ./cmd/openfmr dev     # the same without building an image; it has a database of its own
+examples/run.sh              # the examples in every language, after docker compose up
+bench/run.sh                 # speed and memory
 scripts/test.sh              # all tests, on both PostgreSQL versions
 scripts/test.sh -run Audit   # only tests with Audit in the name
 gofmt -w .                   # format the code

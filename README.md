@@ -6,13 +6,15 @@ An open-source FHIR R4 server, secure by default. One Go program and PostgreSQL,
 
 ## Try it
 
-You need [Go](https://go.dev/dl/) 1.26 or newer, and Docker.
+You need only [Docker](https://docs.docker.com/get-started/get-docker/).
 
 ```sh
-go run ./cmd/openfmr dev
+git clone https://github.com/openfmr/openfmr.git
+cd openfmr
+docker compose up
 ```
 
-In another terminal, get a token and save a patient:
+The first time takes a few minutes. When it says `listening`, get a token in another terminal and save a patient:
 
 ```sh
 TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
@@ -28,7 +30,13 @@ The answer includes the new id. Read the patient back at `/demo/fhir/Patient/{id
 curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" -H "Authorization: Bearer $TOKEN"
 ```
 
-Data stays between runs. To delete it all: `docker rm -f openfmr-dev-postgres && docker volume rm openfmr-dev-data`.
+Data stays between runs. To delete it all: `docker compose down -v`. If port 8080 is in use, choose another with `OPENFMR_PORT=8090 docker compose up`.
+
+## Use it from your language
+
+It is plain HTTP and JSON, so nothing of ours needs to be installed. The same small app is here in [curl](examples/curl/app.sh), [Python](examples/python/app.py), [JavaScript](examples/javascript/app.mjs), [Java](examples/java/App.java), [C#](examples/csharp/app.cs), [PHP](examples/php/app.php) and [Go](examples/go/main.go): it logs in, saves, searches, updates safely and handles a mistake. Every change to OpenFMR is tested against all of them.
+
+The [API](api/README.md) has samples of requests and answers, and a file that tools can turn into typed code.
 
 ## What works today
 
@@ -82,4 +90,6 @@ openfmr serve
 
 ## Develop
 
-`scripts/test.sh` runs every test against PostgreSQL 16 and 18. New to Go? Start with the [guide to the code](docs/guide/code-tour.md). The reasons behind the storage are in the [design document](docs/design/0001-storage-and-tenancy.md).
+With [Go](https://go.dev/dl/) 1.26 or newer, `go run ./cmd/openfmr dev` starts your changed code, with a database of its own in Docker. `scripts/test.sh` runs every test against PostgreSQL 16 and 18, and `bench/run.sh` [measures speed and memory](docs/benchmark.md).
+
+Read [AGENTS.md](AGENTS.md) before you change something; it is for people too. New to Go? Start with the [guide to the code](docs/guide/code-tour.md). The reasons behind the design are in [docs/design](docs/design): [storage and tenants](docs/design/0001-storage-and-tenancy.md), [engine and products](docs/design/0002-engine-and-products.md), and [how records are held in memory](docs/design/0003-record-model.md).

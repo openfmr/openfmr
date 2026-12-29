@@ -21,7 +21,7 @@ The engine must serve every application, whatever it is written in.
 - **The standard FHIR REST API is the product.** Everything an application needs is available over HTTP. No feature may depend on our own SDK.
 - **Existing FHIR clients must work unchanged**, whether in Java, Python, .NET, Go, Swift or JavaScript. Any client library we publish is a thin convenience.
 - **No Node.js to install, run or build the server.** It ships as one Go binary and a container image.
-- **The admin console is HTML rendered by the Go server** and embedded in the binary, with JavaScript only where a page truly needs it.
+- **The admin console is a separate product**, not part of this program. See [0002](0002-engine-and-products.md).
 - **Setup uses the `openfmr` command**, not an npm package.
 
 ## Usable in any country

@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -35,3 +36,37 @@ jobs:
       - run: go test -race ./...
       - name: Known vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  examples:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build
+      - run: timeout 60 sh -c 'until curl -sf http://127.0.0.1:8080/readyz; do sleep 1; done'
+      - run: examples/run.sh
+      - if: failure()
+        run: docker compose logs
+
+  # Warns when a pull request makes something clearly slower or heavier. It never fails for that,
+  # because times on shared machines vary.
+  benchmark:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: before
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - run: bench/run.sh after.json | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Measure the code before this change, on the same machine
+        if: hashFiles('before/Dockerfile') != ''
+        run: |
+          docker build -q -t openfmr:before before
+          BENCH_IMAGE=openfmr:before bench/run.sh before.json
+          go run ./bench -compare before.json after.json

@@ -25,7 +25,7 @@ import (
 
 // world is a running server with two tenants, "aa" and "bb".
 type world struct {
-	t      *testing.T
+	t      testing.TB
 	url    string
 	issuer *devlogin.Issuer
 	token  string
@@ -50,7 +50,7 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func start(t *testing.T) *world {
+func start(t testing.TB) *world {
 	t.Helper()
 	urls := testdb.New(t)
 	mux := http.NewServeMux()
@@ -113,7 +113,7 @@ type reply struct {
 	body []byte
 }
 
-func (r reply) json(t *testing.T) map[string]any {
+func (r reply) json(t testing.TB) map[string]any {
 	t.Helper()
 	d := json.NewDecoder(bytes.NewReader(r.body))
 	d.UseNumber()

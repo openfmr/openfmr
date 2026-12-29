@@ -1,0 +1,5 @@
+Saved a patient: version 1
+Searched by identifier: found 1
+Updated the patient: version 2
+Tried to overwrite with an old version: refused with 412
+Sent a mistake: Patient.gender must be one of: male, female, other, unknown
