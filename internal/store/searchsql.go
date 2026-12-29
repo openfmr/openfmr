@@ -415,7 +415,9 @@ func (b *builder) composite(c *search.Clause, alias string) string {
 	case len(any) > 0:
 		return "(" + strings.Join(any, " OR ") + ")"
 	case len(rows) > 0:
-		return alias + ".rid IN (" + strings.Join(rows, " UNION ALL ") + ")"
+		// MATERIALIZED makes PostgreSQL find these once. Without statistics, as after a first import,
+		// it would find them again for every record.
+		return alias + ".rid IN (WITH found AS MATERIALIZED (" + strings.Join(rows, " UNION ALL ") + ") SELECT rid FROM found)"
 	}
 	return "false"
 }
