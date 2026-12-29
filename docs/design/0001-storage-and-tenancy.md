@@ -579,6 +579,16 @@ Tenants share the monthly partitions of `audit_event` and `audit_patient`, so a 
 
 A scheduled job creates monthly partitions ahead of time. The default partition catches anything it misses, and rows there should raise an alert.
 
+## Outside code systems
+
+`internal/terminology` asks a FHIR terminology server about codes that no package has.
+
+- **Never with a transaction open.** Before the transaction of a request, its records are checked once only to collect the questions. They are asked, eight at a time and for 5 seconds at most, and the check in the transaction uses the answers. There are at most three rounds.
+- **No answer is "unknown", never "wrong".** A server that does not answer can't stop records from being saved. After a failure, nothing is asked for 30 seconds.
+- A "no" only counts if the server also says that it has the whole code system, and the value set. Many servers answer "no" to what they don't know.
+- Answers are kept in memory for a day, for all tenants together. They depend only on the code and never on who asked.
+- The server is chosen in the settings, not by tenants, because the FHIR server connects to it.
+
 ## Notifications
 
 A webhook is told that a record changed, with its type, id and version. `internal/notify` sends the messages, from the queue in `webhook_delivery`.

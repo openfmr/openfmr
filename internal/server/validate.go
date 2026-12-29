@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/store"
@@ -62,7 +63,7 @@ func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 	}
 	note := "checked against the base FHIR R4 (4.0.1) definitions"
 	switch profiles := append(fhir.Claims(v.resource), v.profiles...); {
-	case len(profiles) == 0:
+	case len(profiles) == 0 && (r.terms == nil || broken):
 		note += "; the resource names no profile, so none was checked"
 	case broken: // a profile builds on FHIR, so its answers would mislead
 		list = append(list, finding("warning", "incomplete", "profiles are checked after these problems are corrected"))
@@ -72,14 +73,22 @@ func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 			return nil, err
 		}
 		list = append(list, found...)
-		note += " and the profiles that are named"
+		if len(profiles) > 0 {
+			note += " and the profiles that are named"
+		} else {
+			note += "; the resource names no profile, so none was checked"
+		}
 	}
 	if len(list) >= fhir.MaxIssues {
 		list = append(list[:fhir.MaxIssues], finding("warning", "incomplete",
 			fmt.Sprintf("only the first %d problems are listed; correct them and check again", fhir.MaxIssues)))
 	}
-	list = append(list, finding("information", "informational",
-		note+"; codes from lists that are not in FHIR or in the packages in use, such as SNOMED CT, LOINC and ICD, were not checked"))
+	if r.terms != nil && !broken {
+		note += "; the terminology server was asked about codes that are not in FHIR or in the packages in use"
+	} else {
+		note += "; codes from lists that are not in FHIR or in the packages in use, such as SNOMED CT, LOINC and ICD, were not checked"
+	}
+	list = append(list, finding("information", "informational", note))
 	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": list})
 	return &response{status: http.StatusOK, body: body}, err
 }
@@ -98,7 +107,7 @@ func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []any, 
 			return nil, badRequest("not-supported", "this profile is not in the packages that this organisation uses")
 		}
 	}
-	found, err := fhir.CheckProfiles(v.resource, v.profiles, library)
+	found, err := fhir.CheckProfiles(v.resource, v.profiles, library, r.terms)
 	for _, f := range found {
 		severity, code := "error", "invalid"
 		switch f.Level {
@@ -115,14 +124,14 @@ func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []any, 
 // followsProfiles refuses a record that breaks a profile it names, if the tenant wants that.
 // What can't be checked is no reason to refuse it.
 func followsProfiles(r *request, tx *store.Tx) error {
-	if !r.principal.Tenant.RefuseProfileErrors || len(fhir.Claims(r.document.Object)) == 0 {
+	if !r.mustFollowProfiles() {
 		return nil
 	}
 	library, err := tx.Library(r.Context())
 	if err != nil {
 		return err
 	}
-	found, err := fhir.CheckProfiles(r.document.Object, nil, library)
+	found, err := fhir.CheckProfiles(r.document.Object, nil, library, r.terms)
 	if err != nil {
 		return err
 	}
@@ -134,6 +143,61 @@ func followsProfiles(r *request, tx *store.Tx) error {
 	}
 	if len(issues) > 0 {
 		return &problem{http.StatusUnprocessableEntity, "invalid", "the resource breaks a profile that it names", issues}
+	}
+	return nil
+}
+
+func (r *request) mustFollowProfiles() bool {
+	return r.principal.Tenant.RefuseProfileErrors && len(fhir.Claims(r.document.Object)) > 0
+}
+
+// askAboutCodes finds out what the terminology server says about the codes in some requests, which
+// are parts of r or r itself. It does so before their transaction, because waiting for another server
+// must not hold a database connection. The check in the transaction uses only these answers.
+func (s *Server) askAboutCodes(r *request, parts ...*request) error {
+	if s.Terminology == nil {
+		return nil
+	}
+	var check []*request
+	for _, p := range parts {
+		if p.validation.resource != nil || p.document.Object != nil && p.mustFollowProfiles() {
+			check = append(check, p)
+		}
+	}
+	if len(check) == 0 {
+		return nil
+	}
+	round := s.Terminology.Round(len(check))
+	for _, p := range check {
+		p.terms = round
+	}
+	// An answer can lead to another question, but rarely to a third.
+	for range 3 {
+		err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) error {
+			library, err := tx.Library(r.Context())
+			if err != nil {
+				return err
+			}
+			for _, p := range check {
+				o, profiles := p.document.Object, []string(nil)
+				if p.validation.resource != nil {
+					if slices.ContainsFunc(p.validation.problems, func(i fhir.Issue) bool { return !i.Local }) {
+						continue // CheckProfiles needs a valid resource
+					}
+					o, profiles = p.validation.resource, p.validation.profiles
+				}
+				if _, err := fhir.CheckProfiles(o, profiles, library, round); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if !round.Fetch(r.Context()) {
+			break
+		}
 	}
 	return nil
 }

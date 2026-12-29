@@ -53,11 +53,12 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - [Import and export of many records](docs/guide/bulk.md) as NDJSON files. The export follows the FHIR Bulk Data standard
 - [Managing tenants, login servers and access over an API](docs/guide/manage.md) that runs apart from the FHIR server, with every change in the audit
 - [Telling your program when a record changes](docs/guide/notify.md), with signed messages that have ids but no health data
+- [Checking codes](docs/guide/terminology.md) from SNOMED CT, LOINC or ICD with a terminology server of your choice
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What comes next
 
-Access by care team or department, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
+Access by care team or department. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
 
 **Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
 

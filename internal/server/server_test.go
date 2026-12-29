@@ -25,6 +25,7 @@ import (
 
 // world is a running server with two tenants, "aa" and "bb".
 type world struct {
+	server *server.Server
 	t      testing.TB
 	url    string
 	issuer *devlogin.Issuer
@@ -91,9 +92,10 @@ func start(t testing.TB) *world {
 			}
 		}
 	})
-	server.New(db, auth.New(db), slog.New(slog.NewTextHandler(logs, nil)), srv.URL, "test").Register(mux)
+	fhirServer := server.New(db, auth.New(db), slog.New(slog.NewTextHandler(logs, nil)), srv.URL, "test")
+	fhirServer.Register(mux)
 
-	w := &world{t: t, url: srv.URL, issuer: issuer, logs: logs}
+	w := &world{t: t, server: fhirServer, url: srv.URL, issuer: issuer, logs: logs}
 	w.token = w.tokenWith(nil)
 	w.admin = testdb.Connect(t, strings.Replace(urls.Owner, database.OwnerRole+":test@", "postgres:test@", 1))
 	return w

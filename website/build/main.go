@@ -57,6 +57,7 @@ var groups = []struct {
 		{Name: "manage", About: "Add organisations, connect logins and choose who sees what, from a program."},
 		{Name: "backup", About: "Back up everything, move or restore one organisation, and choose how long to keep the audit."},
 		{Name: "packages", About: "Load the profiles and code lists of your country."},
+		{Name: "terminology", About: "Check codes from SNOMED CT, LOINC or ICD."},
 		{Name: "scope", About: "What works, what we are building, and what we leave to others."},
 	}},
 }

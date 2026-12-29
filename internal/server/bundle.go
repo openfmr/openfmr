@@ -176,6 +176,13 @@ func (s *Server) transaction(r *request, entries []*bundleEntry) *response {
 			return s.failAt(i, e.request, err)
 		}
 	}
+	requests := make([]*request, len(entries))
+	for i, e := range entries {
+		requests[i] = e.request
+	}
+	if err := s.askAboutCodes(r, requests...); err != nil {
+		return s.fail(r, err)
+	}
 	answers := make([]*response, len(entries))
 	size, failed := 0, -1
 	err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) error {

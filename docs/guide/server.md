@@ -23,6 +23,7 @@ All of them are environment variables.
 | `OPENFMR_PUBLIC_URL` | `serve`, `migrate`, `tenant export`, `tenant restore` | The address that clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
 | `OPENFMR_ADMIN_ISSUER`, `OPENFMR_ADMIN_AUDIENCE`, `OPENFMR_ADMIN_LISTEN` | `admin` | The login and address of the [management API](manage.md) |
+| `OPENFMR_TERMINOLOGY_URL`, `OPENFMR_TERMINOLOGY_TOKEN` | `serve` | A [terminology server](terminology.md), if you have one, and a token if it needs one |
 
 You choose the two passwords. Write them into the addresses, and the first `migrate` creates the roles with them:
 

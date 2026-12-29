@@ -92,6 +92,7 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <div><h3>Moves records in and out</h3><p>Import and export many records as files in FHIR’s own format, which other systems can read too. <a href="/guide/bulk/">Moving many records</a></p></div>
 <div><h3>Can be managed by programs</h3><p>Add organisations and login services and choose who sees which patients over a separate, protected API. <a href="/guide/manage/">How it works</a></p></div>
 <div><h3>Tells your program about changes</h3><p>Get a signed message when a record changes, without health data in it. If your program is down, the server tries again for three days. <a href="/guide/notify/">How it works</a></p></div>
+<div><h3>Checks codes with your terminology server</h3><p>Connect one that knows SNOMED CT, LOINC or ICD, and wrong codes are found. Only the codes are sent to it. <a href="/guide/terminology/">How it works</a></p></div>
 <div><h3>Works in every script</h3><p>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</p></div>
 <div><h3>Uses the login you have</h3><p>It accepts tokens from any OpenID Connect login service, with SMART on FHIR permissions.</p></div>
 <div><h3>Works with any language</h3><p>Every change to OpenFMR is tested with the same app in seven languages. <a href="/guide/samples/">Samples of requests and answers</a></p></div>
@@ -119,7 +120,6 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 </div>
 <ol>
 <li>Access by care team or department</li>
-<li>Connection to a terminology server, to check codes from SNOMED CT, LOINC or ICD</li>
 </ol>
 </section>
 
