@@ -22,6 +22,9 @@ type Values struct {
 
 	Compartment []string // ids of the patients whose record this belongs to
 
+	Ties   []Tie // of its patient to organisations and places
+	NoTies bool  // the record says that it was never true, so its earlier ties weren't either
+
 	// For the promoted columns.
 	Patient string         // id of a patient on this server
 	Codes   []TokenValue   // the first goes in the resource row, the rest in resource_extra_code
@@ -103,6 +106,7 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 			}
 		}
 	}
+	x.ties(resourceType, o)
 	v.Compartment = unique(v.Compartment)
 	v.Tokens = unique(v.Tokens)
 	v.Codes = unique(v.Codes)

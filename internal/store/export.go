@@ -38,6 +38,7 @@ type line struct {
 	Record  *exportedRecord  `json:"record,omitempty"`
 	Version *exportedVersion `json:"version,omitempty"`
 	User    *exportedUser    `json:"user,omitempty"`
+	Team    *exportedTeam    `json:"team,omitempty"`
 	Event   *exportedEvent   `json:"event,omitempty"`
 	End     *exportedEnd     `json:"end,omitempty"`
 }
@@ -55,6 +56,7 @@ type exportedTenant struct {
 
 type exportedIssuer struct {
 	Issuer, Audience, PatientClaim string
+	TeamClaim                      string `json:",omitempty"`
 	AllPatients                    bool
 }
 
@@ -86,6 +88,20 @@ type exportedUser struct {
 	Patients        []string
 }
 
+// exportedTeam comes after the users, who are its members.
+type exportedTeam struct {
+	Name        string
+	KeepDays    int
+	NewPatients bool
+	Sources     []teamSource
+	Users       []teamMember
+	Patients    []string
+}
+
+type teamSource struct{ Kind, Target string }
+
+type teamMember struct{ Issuer, Subject string }
+
 type exportedEvent struct {
 	ID                         string
 	At                         time.Time
@@ -96,6 +112,7 @@ type exportedEvent struct {
 	Version                    *int64
 	Query                      *string
 	Patients                   []string
+	Teams                      []string `json:",omitempty"`
 }
 
 type exportedEnd struct {
@@ -104,7 +121,7 @@ type exportedEnd struct {
 }
 
 // ExportCounts says how much is in an export.
-type ExportCounts struct{ Records, Versions, Users, Events int }
+type ExportCounts struct{ Records, Versions, Users, Teams, Events int }
 
 // ---- Writing ----
 
@@ -133,7 +150,7 @@ func ExportTenant(ctx context.Context, conn *pgx.Conn, slug, publicURL string, o
 	err = asTenantWith(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, slug, func(tx pgx.Tx, tenant int) error {
 		e := &exporter{ctx: ctx, tx: tx, tenant: tenant, w: w, n: &n}
 		for _, part := range []func() error{
-			func() error { return e.settings(publicURL) }, e.records, e.versions, e.users, e.events,
+			func() error { return e.settings(publicURL) }, e.records, e.versions, e.users, e.teams, e.events,
 		} {
 			if err := part(); err != nil {
 				return err
@@ -188,8 +205,8 @@ func (e *exporter) settings(publicURL string) error {
 		return err
 	}
 	var i exportedIssuer
-	err = e.each(nil, `SELECT issuer, audience, patient_claim, all_patients FROM tenant_issuer WHERE tenant_id = $1 ORDER BY issuer`,
-		[]any{&i.Issuer, &i.Audience, &i.PatientClaim, &i.AllPatients}, func() (line, error) { return line{Issuer: &i}, nil })
+	err = e.each(nil, `SELECT issuer, audience, patient_claim, team_claim, all_patients FROM tenant_issuer WHERE tenant_id = $1 ORDER BY issuer`,
+		[]any{&i.Issuer, &i.Audience, &i.PatientClaim, &i.TeamClaim, &i.AllPatients}, func() (line, error) { return line{Issuer: &i}, nil })
 	if err != nil {
 		return err
 	}
@@ -247,15 +264,25 @@ func (e *exporter) users() error {
 		[]any{&u.Issuer, &u.Subject, &u.AllPatients, &u.Patients}, func() (line, error) { return line{User: &u}, nil })
 }
 
+func (e *exporter) teams() error {
+	var x exportedTeam
+	var sources, users []byte
+	return e.each(&e.n.Teams, `SELECT t.name, t.keep_days, t.new_patients, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1 ORDER BY t.name`,
+		[]any{&x.Name, &x.KeepDays, &x.NewPatients, &sources, &users, &x.Patients}, func() (line, error) {
+			x.Sources, x.Users = nil, nil // not the lists of the team before
+			return line{Team: &x}, errors.Join(json.Unmarshal(sources, &x.Sources), json.Unmarshal(users, &x.Users))
+		})
+}
+
 func (e *exporter) events() error {
 	var v exportedEvent
 	return e.each(&e.n.Events, `
-		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query, coalesce(p.ids, '{}')
+		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query, coalesce(p.ids, '{}'), teams
 		FROM audit_event e LEFT JOIN (
 			SELECT occurred_at, audit_id, array_agg(patient_id ORDER BY patient_id) AS ids FROM audit_patient WHERE tenant_id = $1 GROUP BY 1, 2
 		) p USING (occurred_at, audit_id)
 		WHERE e.tenant_id = $1 ORDER BY occurred_at, audit_id`,
-		[]any{&v.ID, &v.At, &v.RequestID, &v.Issuer, &v.Subject, &v.ClientID, &v.SourceIP, &v.Action, &v.Outcome, &v.Type, &v.Record, &v.Version, &v.Query, &v.Patients},
+		[]any{&v.ID, &v.At, &v.RequestID, &v.Issuer, &v.Subject, &v.ClientID, &v.SourceIP, &v.Action, &v.Outcome, &v.Type, &v.Record, &v.Version, &v.Query, &v.Patients, &v.Teams},
 		func() (line, error) { return line{Event: &v}, nil })
 }
 
@@ -426,8 +453,8 @@ func (r *restorer) line(l line) error {
 		return r.create(l.Tenant)
 	case l.Issuer != nil:
 		i := l.Issuer
-		return r.queue(0, `INSERT INTO tenant_issuer (tenant_id, issuer, audience, patient_claim, all_patients) VALUES ($1, $2, $3, $4, $5)`,
-			i.Issuer, i.Audience, i.PatientClaim, i.AllPatients)
+		return r.queue(0, `INSERT INTO tenant_issuer (tenant_id, issuer, audience, patient_claim, all_patients, team_claim) VALUES ($1, $2, $3, $4, $5, $6)`,
+			i.Issuer, i.Audience, i.PatientClaim, i.AllPatients, i.TeamClaim)
 	case l.Package != nil:
 		return r.usePackage(l.Package)
 	case l.Record != nil:
@@ -456,19 +483,54 @@ func (r *restorer) line(l line) error {
 			p AS (INSERT INTO access_patient (tenant_id, user_id, patient_rid)
 				SELECT $1, user_id, rid FROM u, resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($5::text[]) RETURNING 1)
 			SELECT FROM u WHERE (SELECT count(*) FROM p) = cardinality($5::text[])`, u.Issuer, u.Subject, u.AllPatients, orEmpty(u.Patients))
+	case l.Team != nil:
+		n.Teams++
+		return r.team(l.Team)
 	case l.Event != nil:
 		n.Events++
 		e := l.Event
 		return r.queue(0, `
 			WITH p AS (INSERT INTO audit_patient (tenant_id, occurred_at, audit_id, patient_id) SELECT $1, $3, $2::text::uuid, unnest($15::text[]))
-			INSERT INTO audit_event (tenant_id, audit_id, occurred_at, request_id, issuer, subject, client_id, source_ip, action, outcome, res_type, res_id, version_id, query)
-			VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8::text::inet, $9, $10, $11, $12, $13, $14)`,
-			e.ID, e.At, e.RequestID, e.Issuer, e.Subject, e.ClientID, e.SourceIP, e.Action, e.Outcome, e.Type, e.Record, e.Version, e.Query, orEmpty(e.Patients))
+			INSERT INTO audit_event (tenant_id, audit_id, occurred_at, request_id, issuer, subject, client_id, source_ip, action, outcome, res_type, res_id, version_id, query, teams)
+			VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8::text::inet, $9, $10, $11, $12, $13, $14, $16)`,
+			e.ID, e.At, e.RequestID, e.Issuer, e.Subject, e.ClientID, e.SourceIP, e.Action, e.Outcome, e.Type, e.Record, e.Version, e.Query, orEmpty(e.Patients), e.Teams)
 	case l.End != nil:
 		r.expected = l.End.Counts
 		return r.flush()
 	}
 	return errDamaged
+}
+
+func (r *restorer) team(x *exportedTeam) error {
+	if err := r.flush(); err != nil { // its members
+		return err
+	}
+	var id int
+	err := r.tx.QueryRow(r.ctx, `INSERT INTO access_team (tenant_id, name, keep_days, new_patients) VALUES ($1, $2, $3, $4) RETURNING team_id`,
+		r.tenant, x.Name, x.KeepDays, x.NewPatients).Scan(&id)
+	if err != nil {
+		return err
+	}
+	for _, s := range x.Sources {
+		if err := r.queue(0, `INSERT INTO access_team_source (tenant_id, team_id, kind, target) VALUES ($1, $2, $3, $4)`, id, s.Kind, s.Target); err != nil {
+			return err
+		}
+	}
+	for _, u := range x.Users {
+		tag, err := r.tx.Exec(r.ctx, `INSERT INTO access_team_user (tenant_id, team_id, user_id)
+			SELECT $1, $2, user_id FROM access_user WHERE tenant_id = $1 AND issuer = $3 AND subject = $4`, r.tenant, id, u.Issuer, u.Subject)
+		if err != nil {
+			return err
+		} else if tag.RowsAffected() != 1 {
+			return errDamaged
+		}
+	}
+	tag, err := r.tx.Exec(r.ctx, `INSERT INTO access_team_patient (tenant_id, team_id, patient_rid)
+		SELECT $1, $2, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($3)`, r.tenant, id, orEmpty(x.Patients))
+	if err == nil && int(tag.RowsAffected()) != len(x.Patients) {
+		err = errDamaged
+	}
+	return err
 }
 
 func orEmpty(list []string) []string {

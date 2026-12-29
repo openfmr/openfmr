@@ -527,7 +527,7 @@ RLS separates tenants. Rules inside a tenant, such as "this app may read only th
 
 ### What the first version does
 
-A caller either reaches **every patient** or is **limited** to a set of patients. How to set this up is in the [guide](../guide/access.md). Finer policies, such as by care team, department or purpose, get their own design document.
+A caller either reaches **every patient** or is **limited** to a set of patients. How to set this up is in the [guide](../guide/access.md). Access by ward, organisation or care team is in [design 0004](0004-access-by-team.md).
 
 **Where the set comes from.** One answer covers a whole request:
 
@@ -537,7 +537,7 @@ A caller either reaches **every patient** or is **limited** to a set of patients
 
 | Choice | Why |
 |---|---|
-| A list of patients per user, changed with a command | The smallest thing that is exact and easy to check. Care teams and departments can later fill the same table |
+| A list of patients per user, changed with a command | The smallest thing that is exact and easy to check. [Teams](0004-access-by-team.md) came later |
 | Lists are not FHIR resources, such as Group | Otherwise everybody who may edit clinical records could change who sees them |
 | A new login server's users reach nobody (`all_patients` is false) | A forgotten setting must not open the whole tenant. Existing ones keep `true`, because that is what they were given |
 | An entry also limits `system/` and `patient/` scopes | A limited user can't get around the list with another kind of token |

@@ -274,6 +274,62 @@ func TestManageAccess(t *testing.T) {
 	}
 }
 
+func TestManageTeams(t *testing.T) {
+	w := start(t)
+	issuer := w.url + "/other"
+	w.do(201, "POST", "tenants", `{"slug":"clinic","name":"x"}`)
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr","teamClaim":"groups"}`)
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr"}`) // keeps it
+	w.has(w.do(200, "GET", "tenants/clinic/issuers", ""), `"teamClaim":"groups"`)
+	tenant, _, err := w.app.LookupIssuer(t.Context(), "clinic", issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.app.InTenant(t.Context(), tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
+		for _, ref := range []string{"Patient/p1", "Patient/p2", "Location/w", "Organization/o"} {
+			typ, id, _ := strings.Cut(ref, "/")
+			if _, _, err := tx.Update(t.Context(), typ, id, store.Document{Object: fhir.Object{"resourceType": typ}, Values: &search.Values{}}, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ward := "tenants/clinic/teams/" + url.PathEscape("ward 3/नेपाल")
+	w.has(w.do(200, "GET", "tenants/clinic/teams", ""), `{"teams":[]}`)
+	w.do(404, "GET", ward, "")
+	w.do(404, "PATCH", ward, `{"addPatients":["p1"]}`)
+	w.do(404, "DELETE", ward, "")
+	w.do(404, "PUT", "tenants/nobody/teams/x", `{}`)
+	for _, body := range []string{``, `{"visit":["Location/no"]}`, `{"visit":["Patient/p1"]}`, `{"visit":"Location/w"}`, `{"careTeam":["Location/w"]}`, `{"organization":["o"]}`,
+		`{"keepDays":-1}`, `{"keepDays":366}`, `{"users":[]}`} {
+		w.do(400, "PUT", ward, body)
+	}
+	w.has(w.do(200, "GET", "tenants/clinic/teams", ""), `{"teams":[]}`)
+	w.do(204, "PUT", ward, `{"visit":["Location/w","Organization/o","Location/w"],"organization":["Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true}`)
+	const rule = `"organization":["Organization/o"],"visit":["Location/w","Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true`
+	w.do(204, "PATCH", ward, `{"addPatients":["p1","p2"],"addUsers":[{"issuer":"`+issuer+`","user":"a"},{"issuer":"`+issuer+`","user":"b"}]}`)
+	for _, body := range []string{`{}`, `{"addPatients":["nobody"]}`, `{"removePatients":["p1"],"addPatients":["nobody"]}`, `{"addUsers":[{"issuer":"https://else.example","user":"a"}]}`,
+		`{"addUsers":[{"issuer":"` + issuer + `"}]}`} {
+		w.do(400, "PATCH", ward, body)
+	}
+	w.has(w.do(200, "GET", ward, ""), `{"name":"ward 3/नेपाल",`+rule+`,"users":[{"issuer":"`+issuer+`","user":"a"},{"issuer":"`+issuer+`","user":"b"}],"patients":["p1","p2"]}`)
+	w.has(w.do(200, "GET", "tenants/clinic/teams", ""), rule+`,"users":2,"patients":2}`)
+	w.do(204, "PATCH", ward, `{"removePatients":["p1"],"removeUsers":[{"issuer":"`+issuer+`","user":"a"}]}`)
+	w.do(204, "PUT", ward, `{}`) // the lists stay
+	w.has(w.do(200, "GET", ward, ""), `"organization":[],"visit":[],"careTeam":[],"keepDays":0,"newPatients":false,"users":[{"issuer":"`+issuer+`","user":"b"}],"patients":["p2"]}`)
+	// Somebody who reaches everybody gains nothing from a team, and removing their entry would surprise.
+	w.do(204, "PUT", "tenants/clinic/access/user?issuer="+url.QueryEscape(issuer)+"&user=boss", `{"allPatients":true}`)
+	w.do(400, "PATCH", ward, `{"addUsers":[{"issuer":"`+issuer+`","user":"boss"}]}`)
+	w.do(204, "DELETE", ward, "")
+	w.do(404, "GET", ward, "")
+	w.audited("clinic", "team-set:2 team-change:2 team-show:2 team-delete:1")
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr","teamClaim":""}`)
+	w.has(w.do(200, "GET", "tenants/clinic/issuers", ""), `"teamClaim":""`)
+}
+
 // Every address refuses everybody but administrators, and is described in the contract.
 func TestRoutes(t *testing.T) {
 	w := start(t)
@@ -299,7 +355,7 @@ func TestRoutes(t *testing.T) {
 	for _, r := range routes {
 		exist = append(exist, r.Pattern+" "+r.Scope)
 		method, path, _ := strings.Cut(r.Pattern, " ")
-		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0", "{webhook}", "x").Replace(path)
+		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0", "{webhook}", "x", "{team}", "x").Replace(path)
 		for token, status := range map[string]int{
 			"":                         401,
 			w.tokenOf(w.other, Manage): 401, // a login server that is not the one for administrators

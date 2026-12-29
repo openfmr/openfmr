@@ -22,6 +22,7 @@ type command struct {
 
 var commands = []command{
 	{"access", "Choose which patients a user or app may reach", runAccess},
+	{"team", "Let a ward or department reach its patients", runTeam},
 	{"admin", "Run the API for managing tenants, logins and access", runAdmin},
 	{"audit", "Choose how long to keep audit records, and delete old ones", runAudit},
 	{"dev", "Start everything on this computer, for development", runDev},

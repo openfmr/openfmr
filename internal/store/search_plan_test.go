@@ -50,6 +50,13 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{`INSERT INTO access_user (tenant_id, issuer, subject, all_patients) SELECT 1, $1, u, false FROM unnest('{few,many}'::text[]) u`, []any{testIssuer}},
 		{`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, user_id, rid FROM access_user JOIN resource
 			ON res_type = 'Patient' AND substr(id, 2)::int <= CASE subject WHEN 'few' THEN 50 ELSE 1500 END`, nil},
+		// Teams whose patients come from visits, among many visits that have ended. "short" has 50 patients, "long" 1,500.
+		{`INSERT INTO access_team (tenant_id, name) VALUES (1, 'short'), (1, 'long')`, nil},
+		{`INSERT INTO access_team_source (tenant_id, team_id, kind, target) SELECT 1, team_id, 'visit', 'Location/' || name FROM access_team`, nil},
+		{`INSERT INTO access_link (tenant_id, rid, patient_rid, kind, target, ended_at)
+			SELECT 1, v.rid, p.rid, 'visit', 'Location/' || name, CASE WHEN v.n <= CASE name WHEN 'short' THEN 50 ELSE 1500 END THEN 'infinity'::timestamptz ELSE '2021-01-01' END
+			FROM (SELECT rid, row_number() OVER (ORDER BY rid) AS n FROM resource WHERE res_type = 'Encounter') v
+			JOIN (SELECT rid, row_number() OVER (ORDER BY rid) AS n FROM resource WHERE res_type = 'Patient') p ON p.n = 1 + v.n % 5000, access_team`, nil},
 		// Each observation has two components: k1 to k100 with a number, and the common k0.
 		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) SELECT 1, rid, $1, 1, 'k' || CASE part WHEN 1 THEN 1 + rid % 100 ELSE 0 END, part
 			FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation'`, []any{param("Observation.component-code")}},
@@ -67,6 +74,7 @@ func TestSearchesUseIndexes(t *testing.T) {
 
 	one := Caller{Issuer: testIssuer, AllPatients: true, OnePatient: true, Patient: "p7"}
 	few, many := Caller{Issuer: testIssuer, Subject: "few"}, Caller{Issuer: testIssuer, Subject: "many"} // 50 and 1,500 patients
+	short, long := Caller{Issuer: testIssuer, Teams: []string{"short"}}, Caller{Issuer: testIssuer, Teams: []string{"long"}}
 	type test struct {
 		query  string
 		pages  int
@@ -134,6 +142,20 @@ func TestSearchesUseIndexes(t *testing.T) {
 			t.Fatalf("%s: %v", tt.query, err)
 		}
 	}
+	// Finding the patients of a team, which comes before every request of its members.
+	for _, c := range []Caller{short, long} {
+		err := s.InTenant(ctx, a, c, func(tx *Tx) error {
+			pages, out, err := explain(ctx, tx, `SELECT patient_rid FROM (`+teamPatients("$2::int[]")+`) x LIMIT 1001`, []any{1, tx.access.teamIDs()})
+			t.Logf("%4d pages  patients of the team %s", pages, c.Teams[0])
+			if err == nil && pages > 60 {
+				t.Errorf("finding the patients of the team %s read %d pages\n%s", c.Teams[0], pages, out)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Reading that is not a search.
 	for _, c := range []Caller{everyone, one, few} {
 		err := s.InTenant(ctx, a, c, func(tx *Tx) error {
@@ -159,7 +181,7 @@ func TestSearchesUseIndexes(t *testing.T) {
 				look("$everything", 300)(tx.everythingSQL(EverythingQuery{}, []string{"Observation", "Encounter"}, patient, 0, 21)),
 				look("records it refers to", 300)(tx.linkedSQL([]string{"Encounter", "Organization"}, rids)),
 			}
-			if c == everyone { // for the others, it has to look for their few versions among all
+			if c.AllPatients && !c.OnePatient { // for the others, it has to look for their few versions among all
 				last := Record{Version: 1, LastUpdated: time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)}
 				errs = append(errs,
 					look("history of a type", 200)(tx.typeHistorySQL("Observation", time.Time{}, nil, 0, 21)),
@@ -246,6 +268,16 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{few, test{"Patient?", 400, 0}},
 		{few, test{"Patient?name=abc", 80, 0}},
 		{few, test{"Patient?_has:Observation:patient:code=c1", 400, 10000}},
+		{short, test{"Observation?", 10000, 0}},
+		{short, test{"Observation?code=c1", 10000, 0}},
+		{short, test{"Observation?patient=p7&code=c1", 80, 0}},
+		{short, test{"Observation?_id=o55", 80, 0}},
+		{short, test{"Patient?", 400, 0}},
+		{long, test{"Observation?", 3000, 0}},
+		{long, test{"Observation?code=c1", 3000, 0}},
+		{long, test{"Observation?patient=p7&code=c1", 150, 0}},
+		{long, test{"Observation?_id=o55", 150, 0}},
+		{long, test{"Patient?", 20000, 0}},
 		{many, test{"Observation?", 2000, 0}}, // of 31,500 records
 		{many, test{"Observation?code=c1", 2000, 0}},
 		{many, test{"Observation?code=local-c1", 2000, 0}},

@@ -61,6 +61,7 @@ func (p Principal) Caller() store.Caller {
 		Issuer: p.Issuer, Subject: p.Subject,
 		AllPatients: p.AllPatients || !p.has("user"),
 		OnePatient:  p.has("patient"), Patient: p.Patient,
+		Teams: p.Teams,
 	}
 }
 

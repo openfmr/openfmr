@@ -18,7 +18,7 @@ All of them are environment variables.
 | Variable | Used by | Meaning |
 |---|---|---|
 | `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
-| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package`, `audit`, `admin` | Database address for the role `openfmr_owner` |
+| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `team`, `package`, `audit`, `admin` | Database address for the role `openfmr_owner` |
 | `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
 | `OPENFMR_PUBLIC_URL` | `serve`, `migrate`, `tenant export`, `tenant restore` | The address that clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |

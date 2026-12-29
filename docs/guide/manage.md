@@ -37,6 +37,16 @@ curl -s -X PUT "http://127.0.0.1:8080/admin/v1/tenants/$SLUG/access/user?issuer=
   -H "Authorization: Bearer $ADMIN" -d '{"allPatients":true}'
 ```
 
+**4. Or give access to a whole ward.** A [team](access.md#teams-such-as-a-ward) reaches the patients who are in it. Here they come from a list. With `{"visit":["Location/ward-3"]}` in the first request they would come from the visits on that ward:
+
+```sh
+TEAMS=http://127.0.0.1:8080/admin/v1/tenants/$SLUG/teams
+curl -s -X PUT $TEAMS/ward-3 -H "Authorization: Bearer $ADMIN" -d '{"keepDays":7,"newPatients":true}'
+curl -s -X PATCH $TEAMS/ward-3 -H "Authorization: Bearer $ADMIN" \
+  -d '{"addUsers":[{"issuer":"http://127.0.0.1:8080/dev","user":"nurse"}]}'
+curl -s $TEAMS -H "Authorization: Bearer $ADMIN"
+```
+
 [Who sees which patients](access.md) explains the rules. They are the same as with the commands.
 
 ## All addresses
@@ -47,9 +57,12 @@ They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.jso
 |---|---|
 | `GET` `POST` `/tenants` | Lists organisations, or adds one |
 | `GET` `PATCH` `/tenants/{slug}` | Shows or changes one: `name`, `suspended`, `refuseProfileErrors`, `auditDays` |
-| `GET` `POST` `/tenants/{slug}/issuers` | Lists login servers; adds or changes one |
+| `GET` `POST` `/tenants/{slug}/issuers` | Lists login servers; adds or changes one. `teamClaim` names the claim with the teams of a user |
 | `GET` `/tenants/{slug}/access` | Lists the users and apps that have an entry |
 | `GET` `PUT` `PATCH` `/tenants/{slug}/access/user?issuer=...&user=...` | Shows one entry, replaces it, or changes it with `{"add":[...]}` or `{"remove":[...]}` |
+| `GET` `/tenants/{slug}/teams` | Lists the teams |
+| `GET` `PUT` `DELETE` `/tenants/{slug}/teams/{name}` | Shows a team, makes it or replaces its options, or deletes it: `visit`, `organization`, `careTeam`, `keepDays`, `newPatients` |
+| `PATCH` `/tenants/{slug}/teams/{name}` | Changes its lists: `addUsers`, `removeUsers`, `addPatients`, `removePatients` |
 | `GET` `POST` `/tenants/{slug}/webhooks` | Lists programs that are [told about changes](notify.md), or adds one |
 | `PATCH` `DELETE` `/tenants/{slug}/webhooks/{name}`, `POST` `.../retry` | Changes or removes one, or sends again what failed |
 | `GET` `/packages`, `/tenants/{slug}/packages` | Lists [packages](packages.md) |
@@ -83,7 +96,7 @@ openfmr admin
 
 ## Who changed what
 
-Every change is saved in the audit of the organisation, with the name of the administrator. So is looking at an access list, because it names patients. Refused requests are in the log of the program.
+Every change is saved in the audit of the organisation, with the name of the administrator. So is looking at an access list or a team, because they name patients. Refused requests are in the log of the program.
 
 ## Only as a command
 

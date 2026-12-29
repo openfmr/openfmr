@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
@@ -81,6 +82,9 @@ func (i *Issuer) Register(mux *http.ServeMux) error {
 			if v := r.PostFormValue(name); v != "" {
 				claims[name] = v
 			}
+		}
+		if v := r.PostFormValue("groups"); v != "" {
+			claims["groups"] = strings.Split(v, ",")
 		}
 		token, err := i.Token(claims)
 		if err != nil {

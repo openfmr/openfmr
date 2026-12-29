@@ -83,5 +83,5 @@ func runTenantFile(ctx context.Context, args []string, out io.Writer) (err error
 }
 
 func counts(n store.ExportCounts) string {
-	return fmt.Sprintf("%d records in %d versions, %d access rules and %d audit records", n.Records, n.Versions, n.Users, n.Events)
+	return fmt.Sprintf("%d records in %d versions, %d access rules, %d teams and %d audit records", n.Records, n.Versions, n.Users, n.Teams, n.Events)
 }

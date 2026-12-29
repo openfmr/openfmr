@@ -163,7 +163,7 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 
 // reindexSome indexes the next records after last. New ones have no rows in the index tables yet.
 func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *time.Location, last *int64, isNew bool) (int, error) {
-	rows, err := t.tx.Query(ctx, `SELECT rid, id, content::text FROM resource
+	rows, err := t.tx.Query(ctx, `SELECT rid, id, content::text, last_updated FROM resource
 		WHERE tenant_id = $1 AND res_type = $2 AND rid > $3 AND NOT deleted ORDER BY rid LIMIT 200 FOR UPDATE`,
 		t.tenant, resourceType, *last)
 	if err != nil {
@@ -173,6 +173,7 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 		RID     int64
 		ID      string
 		Content []byte
+		Saved   time.Time
 	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
 	if err != nil {
@@ -215,6 +216,7 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 			t.queueClear(batch, r.RID)
 		}
 		t.queueIndex(batch, r.RID, resourceType, x)
+		t.queueLinks(batch, r.RID, resourceType, x, r.Saved, isNew)
 		// The rules for reading the current version and for reading it from history must agree.
 		batch.Queue(`UPDATE resource_version v SET patients = $3 FROM resource r
 			WHERE r.tenant_id = $1 AND r.rid = $2 AND v.tenant_id = $1 AND v.rid = $2 AND v.version_id = r.version_id`,

@@ -93,6 +93,11 @@ var routes = []struct {
 	{"GET /admin/v1/tenants/{tenant}/access/user", View, showAccess},
 	{"PUT /admin/v1/tenants/{tenant}/access/user", Manage, setAccess},
 	{"PATCH /admin/v1/tenants/{tenant}/access/user", Manage, changeAccess},
+	{"GET /admin/v1/tenants/{tenant}/teams", View, listTeams},
+	{"GET /admin/v1/tenants/{tenant}/teams/{team}", View, showTeam},
+	{"PUT /admin/v1/tenants/{tenant}/teams/{team}", Manage, setTeam},
+	{"PATCH /admin/v1/tenants/{tenant}/teams/{team}", Manage, changeTeam},
+	{"DELETE /admin/v1/tenants/{tenant}/teams/{team}", Manage, deleteTeam},
 	{"GET /admin/v1/tenants/{tenant}/packages", View, listPackages},
 	{"PUT /admin/v1/tenants/{tenant}/packages/{package}", Manage, usePackage},
 	{"DELETE /admin/v1/tenants/{tenant}/packages/{package}", Manage, stopPackage},
@@ -278,10 +283,11 @@ func changeTenant(ctx context.Context, c call) (any, error) {
 // ---- Login servers ----
 
 type issuer struct {
-	Issuer       string `json:"issuer"`
-	Audience     string `json:"audience"`
-	Users        string `json:"users"`
-	PatientClaim string `json:"patientClaim"`
+	Issuer       string  `json:"issuer"`
+	Audience     string  `json:"audience"`
+	Users        string  `json:"users"`
+	PatientClaim string  `json:"patientClaim"`
+	TeamClaim    *string `json:"teamClaim"`
 }
 
 func listIssuers(ctx context.Context, c call) (any, error) {
@@ -369,6 +375,79 @@ func changeAccess(ctx context.Context, c call) (any, error) {
 		return nil, store.RemoveAccess(ctx, c.conn, c.accessKey(), b.Remove)
 	}
 	return nil, refuse("send either add or remove, with patient ids")
+}
+
+// ---- Teams ----
+
+type teamRule struct {
+	Organization []string `json:"organization"`
+	Visit        []string `json:"visit"`
+	CareTeam     []string `json:"careTeam"`
+	KeepDays     int      `json:"keepDays"`
+	NewPatients  bool     `json:"newPatients"`
+}
+
+type teamUser struct {
+	Issuer string `json:"issuer"`
+	User   string `json:"user"`
+}
+
+func listTeams(ctx context.Context, c call) (any, error) {
+	list, err := store.ListTeams(ctx, c.conn, c.tenant())
+	teams := []any{}
+	for _, t := range list {
+		teams = append(teams, struct {
+			Name string `json:"name"`
+			teamRule
+			Users    int `json:"users"`
+			Patients int `json:"patients"`
+		}{t.Name, teamRule(t.TeamRule), t.Users, t.Patients})
+	}
+	return map[string]any{"teams": teams}, err
+}
+
+func showTeam(ctx context.Context, c call) (any, error) {
+	t, err := store.ShowTeam(ctx, c.conn, c.tenant(), c.PathValue("team"))
+	users := []teamUser{}
+	for _, u := range t.Users {
+		users = append(users, teamUser(u))
+	}
+	return struct {
+		Name string `json:"name"`
+		teamRule
+		Users    []teamUser `json:"users"`
+		Patients []string   `json:"patients"`
+	}{t.Name, teamRule(t.TeamRule), users, t.Patients}, err
+}
+
+func setTeam(ctx context.Context, c call) (any, error) {
+	var b teamRule
+	if err := c.read(&b); err != nil {
+		return nil, err
+	}
+	return nil, store.SetTeam(ctx, c.conn, c.tenant(), c.PathValue("team"), store.TeamRule(b))
+}
+
+func changeTeam(ctx context.Context, c call) (any, error) {
+	var b struct {
+		AddUsers, RemoveUsers       []teamUser
+		AddPatients, RemovePatients []string
+	}
+	if err := c.read(&b); err != nil {
+		return nil, err
+	}
+	change := store.TeamChange{AddPatients: b.AddPatients, RemovePatients: b.RemovePatients}
+	for _, u := range b.AddUsers {
+		change.AddUsers = append(change.AddUsers, store.TeamUser(u))
+	}
+	for _, u := range b.RemoveUsers {
+		change.RemoveUsers = append(change.RemoveUsers, store.TeamUser(u))
+	}
+	return nil, store.ChangeTeam(ctx, c.conn, c.tenant(), c.PathValue("team"), change)
+}
+
+func deleteTeam(ctx context.Context, c call) (any, error) {
+	return nil, store.DeleteTeam(ctx, c.conn, c.tenant(), c.PathValue("team"))
 }
 
 // ---- Packages ----

@@ -98,9 +98,10 @@ func (x *indexer) compartment(resourceType string, rid int64) []int64 {
 }
 
 // saveIndex adds a resource's rows to the index tables.
-func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *indexer) error {
+func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *indexer, saved time.Time, isNew bool) error {
 	batch := &pgx.Batch{}
 	t.queueIndex(batch, rid, resourceType, x)
+	t.queueLinks(batch, rid, resourceType, x, saved, isNew)
 	if batch.Len() == 0 {
 		return nil
 	}

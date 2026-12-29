@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -192,9 +193,9 @@ func TestCaller(t *testing.T) {
 		{"system/*.rs patient/Patient.rs?active=true", true, true, true},
 		{"system/*.rs launch/patient", false, true, false},
 	} {
-		p := auth.Principal{Issuer: "i", Subject: "s", Scopes: strings.Fields(tt.scopes), AllPatients: tt.all, Patient: "p1"}
-		want := store.Caller{Issuer: "i", Subject: "s", AllPatients: tt.wantAll, OnePatient: tt.wantOne, Patient: "p1"}
-		if got := p.Caller(); got != want {
+		p := auth.Principal{Issuer: "i", Subject: "s", Scopes: strings.Fields(tt.scopes), AllPatients: tt.all, Patient: "p1", Teams: []string{"t"}}
+		want := store.Caller{Issuer: "i", Subject: "s", AllPatients: tt.wantAll, OnePatient: tt.wantOne, Patient: "p1", Teams: []string{"t"}}
+		if got := p.Caller(); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: %+v, want %+v", tt.scopes, got, want)
 		}
 	}

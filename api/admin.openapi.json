@@ -671,6 +671,314 @@
         }
       }
     },
+    "/admin/v1/tenants/{tenant}/teams": {
+      "get": {
+        "operationId": "listTeams",
+        "summary": "List the teams",
+        "security": [
+          {
+            "token": [
+              "openfmr.view"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "teams": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/TeamSummary"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/v1/tenants/{tenant}/teams/{team}": {
+      "get": {
+        "operationId": "showTeam",
+        "summary": "Show a team with its lists",
+        "security": [
+          {
+            "token": [
+              "openfmr.view"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name of the team"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Team"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setTeam",
+        "summary": "Make a team, or replace its rule",
+        "security": [
+          {
+            "token": [
+              "openfmr.manage"
+            ]
+          }
+        ],
+        "description": "Users and patients who are listed stay. What the body leaves out gets its normal value.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name of the team"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TeamRule"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "changeTeam",
+        "summary": "Add users and patients to the lists of a team, or remove some",
+        "security": [
+          {
+            "token": [
+              "openfmr.manage"
+            ]
+          }
+        ],
+        "description": "Everything in one request happens, or nothing does.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name of the team"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "addUsers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/TeamUser"
+                    }
+                  },
+                  "removeUsers": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/TeamUser"
+                    }
+                  },
+                  "addPatients": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Patient ids"
+                  },
+                  "removePatients": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Patient ids"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteTeam",
+        "summary": "Delete a team",
+        "security": [
+          {
+            "token": [
+              "openfmr.manage"
+            ]
+          }
+        ],
+        "description": "Its users keep their own lists and their other teams.",
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "team",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The name of the team"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/admin/v1/tenants/{tenant}/packages": {
       "get": {
         "operationId": "listTenantPackages",
@@ -1291,6 +1599,10 @@
           "patientClaim": {
             "type": "string",
             "description": "The claim with the patient id for patient/ scopes. New login servers have patient"
+          },
+          "teamClaim": {
+            "type": "string",
+            "description": "The claim that names the teams of a user, as text or a list of texts. Empty, as for new login servers, means that no claim does"
           }
         },
         "required": [
@@ -1379,6 +1691,165 @@
           },
           "lastError": {
             "type": "string"
+          }
+        }
+      },
+      "TeamRule": {
+        "type": "object",
+        "properties": {
+          "organization": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients whose managingOrganization is one of these, such as Organization/a"
+          },
+          "visit": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an Encounter that has not ended at one of these, such as Location/ward-3 or Organization/a"
+          },
+          "careTeam": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an active CareTeam of one of these organisations"
+          },
+          "keepDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365,
+            "default": 0,
+            "description": "How many days after that has ended the team still reaches the patient"
+          },
+          "newPatients": {
+            "type": "boolean",
+            "default": false,
+            "description": "Members may register patients, who then join the team"
+          }
+        }
+      },
+      "TeamUser": {
+        "type": "object",
+        "properties": {
+          "issuer": {
+            "type": "string",
+            "format": "uri"
+          },
+          "user": {
+            "type": "string",
+            "description": "The sub claim in the tokens"
+          }
+        },
+        "required": [
+          "issuer",
+          "user"
+        ]
+      },
+      "TeamSummary": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "organization": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients whose managingOrganization is one of these, such as Organization/a"
+          },
+          "visit": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an Encounter that has not ended at one of these, such as Location/ward-3 or Organization/a"
+          },
+          "careTeam": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an active CareTeam of one of these organisations"
+          },
+          "keepDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365,
+            "default": 0,
+            "description": "How many days after that has ended the team still reaches the patient"
+          },
+          "newPatients": {
+            "type": "boolean",
+            "default": false,
+            "description": "Members may register patients, who then join the team"
+          },
+          "users": {
+            "type": "integer",
+            "description": "How many are listed"
+          },
+          "patients": {
+            "type": "integer",
+            "description": "How many are listed"
+          }
+        }
+      },
+      "Team": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "organization": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients whose managingOrganization is one of these, such as Organization/a"
+          },
+          "visit": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an Encounter that has not ended at one of these, such as Location/ward-3 or Organization/a"
+          },
+          "careTeam": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patients with an active CareTeam of one of these organisations"
+          },
+          "keepDays": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 365,
+            "default": 0,
+            "description": "How many days after that has ended the team still reaches the patient"
+          },
+          "newPatients": {
+            "type": "boolean",
+            "default": false,
+            "description": "Members may register patients, who then join the team"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TeamUser"
+            },
+            "description": "Those who are listed. Users whose token names the team are not here"
+          },
+          "patients": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Ids of those who are listed, or whom members registered. Patients who are in the team because of a record are not here"
           }
         }
       }

@@ -24,6 +24,7 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
   -users listed          its users reach only the patients that "openfmr access" gives them (normal)
   -users all             its users reach every patient, unless "openfmr access" says otherwise
   -patient-claim name    the token claim that holds the patient id for patient/ scopes (normal: patient)
+  -team-claim name       the token claim that names the teams of a user, such as groups; "" for none (normal)
 `
 	if len(args) > 0 && (args[0] == "export" || args[0] == "restore") {
 		return runTenantFile(ctx, args, out)
@@ -35,7 +36,7 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
 	flags := flag.NewFlagSet("tenant "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
 	slug := flags.String("slug", "", "short name used in the web address")
-	var name, zone, issuer, audience, users, claim string
+	var name, zone, issuer, audience, users, claim, teamClaim string
 	if args[0] == "create" {
 		flags.StringVar(&name, "name", "", "full name")
 		flags.StringVar(&zone, "timezone", "UTC", "for dates without a time zone, such as Asia/Kathmandu; it can't be changed later")
@@ -44,6 +45,7 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
 		flags.StringVar(&audience, "audience", "", "audience its tokens must name")
 		flags.StringVar(&users, "users", "", "listed or all: which patients user/ scopes reach")
 		flags.StringVar(&claim, "patient-claim", "", "token claim that holds the patient id for patient/ scopes")
+		flags.StringVar(&teamClaim, "team-claim", "", "token claim that names the teams of a user")
 	}
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -67,7 +69,13 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
 	if args[0] == "create" {
 		err = store.CreateTenant(ctx, conn, store.TenantInfo{Slug: *slug, Name: name, Timezone: zone})
 	} else {
-		err = store.SetIssuer(ctx, conn, *slug, store.IssuerInfo{Issuer: issuer, Audience: audience, Users: users, PatientClaim: claim})
+		i := store.IssuerInfo{Issuer: issuer, Audience: audience, Users: users, PatientClaim: claim}
+		flags.Visit(func(f *flag.Flag) {
+			if f.Name == "team-claim" {
+				i.TeamClaim = &teamClaim
+			}
+		})
+		err = store.SetIssuer(ctx, conn, *slug, i)
 	}
 	if err == nil {
 		fmt.Fprintln(out, "done")

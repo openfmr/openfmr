@@ -110,6 +110,7 @@ func (s *Store) check(ctx context.Context) error {
 type Issuer struct {
 	Audience     string // that its tokens must name
 	PatientClaim string // the claim that names the patient for patient/ scopes
+	TeamClaim    string // the claim that names the teams of a user; empty means none does
 	AllPatients  bool   // its users reach every patient, unless the tenant has an entry for them
 }
 
@@ -120,8 +121,8 @@ func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, 
 	var i Issuer
 	var zone string
 	err := s.pool.QueryRow(ctx, `
-		SELECT t.tenant_id, t.timezone, t.refuse_profile_errors, i.audience, i.patient_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
-		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &t.RefuseProfileErrors, &i.Audience, &i.PatientClaim, &i.AllPatients)
+		SELECT t.tenant_id, t.timezone, t.refuse_profile_errors, i.audience, i.patient_claim, i.team_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
+		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &t.RefuseProfileErrors, &i.Audience, &i.PatientClaim, &i.TeamClaim, &i.AllPatients)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Tenant{}, Issuer{}, ErrNotFound
 	} else if err != nil {
