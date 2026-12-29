@@ -65,7 +65,7 @@ var (
 )
 
 // notStored are resource types that would mislead: Parameters is only used in requests, and
-// saving a Subscription would suggest that someone gets notified.
+// saving a Subscription would suggest that someone gets notified. Webhooks do that instead.
 var notStored = []string{"Parameters", "Subscription"}
 
 // IsType reports whether the server stores a resource type.

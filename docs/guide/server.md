@@ -62,6 +62,7 @@ Clients then use `https://fhir.example.org/clinic/fhir`.
 - If dates in your records can come without a time zone, add yours to the first `tenant` command, such as `-timezone Asia/Kathmandu`. It can't be changed later.
 - A **tenant** is an organisation whose data nobody else may see. The departments of one hospital are not tenants.
 - Users of a new login server reach **no patients** until you [say which](access.md). If they may all see every patient, add `-users all` to the third command.
+- If you use [notifications](notify.md), `serve` connects to the addresses of the receivers. Let it out to those only.
 - Give `serve` only `OPENFMR_DATABASE_URL`, never the address of the owner or superuser. It refuses to start with a role that could get past the protection between tenants.
 - OpenFMR itself speaks plain HTTP. **Never open its port to a network without HTTPS in front.** Audit records show the address of that web server as the source.
 

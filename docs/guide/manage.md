@@ -50,6 +50,8 @@ They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.jso
 | `GET` `POST` `/tenants/{slug}/issuers` | Lists login servers; adds or changes one |
 | `GET` `/tenants/{slug}/access` | Lists the users and apps that have an entry |
 | `GET` `PUT` `PATCH` `/tenants/{slug}/access/user?issuer=...&user=...` | Shows one entry, replaces it, or changes it with `{"add":[...]}` or `{"remove":[...]}` |
+| `GET` `POST` `/tenants/{slug}/webhooks` | Lists programs that are [told about changes](notify.md), or adds one |
+| `PATCH` `DELETE` `/tenants/{slug}/webhooks/{name}`, `POST` `.../retry` | Changes or removes one, or sends again what failed |
 | `GET` `/packages`, `/tenants/{slug}/packages` | Lists [packages](packages.md) |
 | `PUT` `DELETE` `/tenants/{slug}/packages/{name@version}` | Uses a package, or stops |
 

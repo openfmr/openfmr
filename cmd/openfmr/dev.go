@@ -93,7 +93,9 @@ func runDev(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer owner.Close()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	admin.New(owner, admin.Login{Issuer: publicURL + "/dev", Audience: devlogin.Audience}, log).Register(mux)
+	management := admin.New(owner, admin.Login{Issuer: publicURL + "/dev", Audience: devlogin.Audience}, log)
+	management.AnyHTTP = true
+	management.Register(mux)
 	fmt.Fprintf(out, `
 OpenFMR is starting for development. Use made-up data only: anyone on this computer can log in.
 

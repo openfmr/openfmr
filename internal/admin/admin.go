@@ -13,8 +13,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"runtime/debug"
 	"slices"
 	"time"
@@ -25,6 +27,7 @@ import (
 
 	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/database"
+	"github.com/openfmr/openfmr/internal/notify"
 	"github.com/openfmr/openfmr/internal/packages"
 	"github.com/openfmr/openfmr/internal/store"
 )
@@ -57,16 +60,20 @@ type Server struct {
 	pool *pgxpool.Pool // as the owner of the database
 	auth *auth.Authenticator
 	log  *slog.Logger
+
+	// AnyHTTP lets webhooks use addresses without encryption. Only for "openfmr dev".
+	AnyHTTP bool
 }
 
 // New returns a Server. The pool must be connected as the owner role.
 func New(pool *pgxpool.Pool, login Login, log *slog.Logger) *Server {
-	return &Server{pool, auth.New(login), log}
+	return &Server{pool: pool, auth: auth.New(login), log: log}
 }
 
 type call struct {
 	*http.Request
-	conn *pgx.Conn
+	conn    *pgx.Conn
+	anyHTTP bool
 }
 
 func (c call) tenant() string { return c.PathValue("tenant") }
@@ -89,6 +96,11 @@ var routes = []struct {
 	{"GET /admin/v1/tenants/{tenant}/packages", View, listPackages},
 	{"PUT /admin/v1/tenants/{tenant}/packages/{package}", Manage, usePackage},
 	{"DELETE /admin/v1/tenants/{tenant}/packages/{package}", Manage, stopPackage},
+	{"GET /admin/v1/tenants/{tenant}/webhooks", View, listWebhooks},
+	{"POST /admin/v1/tenants/{tenant}/webhooks", Manage, createWebhook},
+	{"PATCH /admin/v1/tenants/{tenant}/webhooks/{webhook}", Manage, changeWebhook},
+	{"DELETE /admin/v1/tenants/{tenant}/webhooks/{webhook}", Manage, deleteWebhook},
+	{"POST /admin/v1/tenants/{tenant}/webhooks/{webhook}/retry", Manage, retryWebhook},
 	{"GET /admin/v1/packages", View, listPackages},
 }
 
@@ -149,7 +161,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, scope string, run
 	var answer any
 	if err == nil {
 		defer conn.Release()
-		answer, err = run(ctx, call{r.WithContext(context.WithValue(ctx, bodyKey{}, body)), conn.Conn()})
+		answer, err = run(ctx, call{r.WithContext(context.WithValue(ctx, bodyKey{}, body)), conn.Conn(), s.AnyHTTP})
 	}
 	var refusal *database.Refusal
 	var pgErr *pgconn.PgError
@@ -388,4 +400,70 @@ func (c call) changePackage(ctx context.Context, change func(context.Context, *p
 		return refuse(err.Error())
 	}
 	return change(ctx, c.conn, c.tenant(), id)
+}
+
+// ---- Webhooks ----
+
+// checkAddress requires HTTPS, because ids of patients are sent there.
+func (c call) checkAddress(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || u.User != nil || u.Fragment != "" || len(address) > 2000 {
+		return refuse("url must be a web address, without a user name")
+	}
+	ip := net.ParseIP(u.Hostname())
+	local := u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+	if u.Scheme != "https" && !(u.Scheme == "http" && (local || c.anyHTTP)) {
+		return refuse("url must use https")
+	}
+	return nil
+}
+
+func listWebhooks(ctx context.Context, c call) (any, error) {
+	list, err := store.ListWebhooks(ctx, c.conn, c.tenant())
+	hooks := []any{}
+	for _, w := range list {
+		hooks = append(hooks, map[string]any{"name": w.Name, "url": w.URL, "types": w.Types, "active": w.Active, "created": w.Created,
+			"waiting": w.Waiting, "failed": w.Failed, "lastError": w.LastError})
+	}
+	return map[string]any{"webhooks": hooks}, err
+}
+
+func createWebhook(ctx context.Context, c call) (any, error) {
+	var b struct {
+		Name, URL string
+		Types     []string
+	}
+	if err := c.read(&b); err != nil {
+		return nil, err
+	}
+	if err := c.checkAddress(b.URL); err != nil {
+		return nil, err
+	}
+	secret, err := store.CreateWebhook(ctx, c.conn, c.tenant(), store.WebhookInfo{Name: b.Name, URL: b.URL, Types: b.Types})
+	return created{map[string]string{"name": b.Name, "secret": notify.Secret(secret)}}, err
+}
+
+func changeWebhook(ctx context.Context, c call) (any, error) {
+	var b struct {
+		URL    *string
+		Types  *[]string
+		Active *bool
+	}
+	if err := c.read(&b); err != nil {
+		return nil, err
+	}
+	if b.URL != nil {
+		if err := c.checkAddress(*b.URL); err != nil {
+			return nil, err
+		}
+	}
+	return nil, store.ChangeWebhook(ctx, c.conn, c.tenant(), c.PathValue("webhook"), store.WebhookChange(b))
+}
+
+func deleteWebhook(ctx context.Context, c call) (any, error) {
+	return nil, store.DeleteWebhook(ctx, c.conn, c.tenant(), c.PathValue("webhook"))
+}
+
+func retryWebhook(ctx context.Context, c call) (any, error) {
+	return nil, store.RetryWebhook(ctx, c.conn, c.tenant(), c.PathValue("webhook"))
 }

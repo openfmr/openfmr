@@ -153,7 +153,26 @@ func TestManageTenant(t *testing.T) {
 	w.do(404, "DELETE", "tenants/clinic/packages/a.b@1.0.0", "")
 	w.do(400, "PUT", "tenants/clinic/packages/x", "")
 
-	w.audited("clinic", "tenant-create:1 issuer-set:2 tenant-change:2")
+	w.has(w.do(201, "POST", "tenants/clinic/webhooks", `{"name":"lab","url":"https://lab.example.org/x","types":["Observation"]}`), `"secret":"whsec_`)
+	w.do(409, "POST", "tenants/clinic/webhooks", `{"name":"lab","url":"https://lab.example.org/x"}`)
+	for _, body := range []string{`{}`, `{"name":"b","url":"http://lab.example.org"}`, `{"name":"b","url":"ftp://x"}`, `{"name":"b","url":"https://u:p@x"}`,
+		`{"name":"B","url":"https://x.org"}`, `{"name":"b","url":"https://x.org","types":["Thing"]}`} {
+		w.do(400, "POST", "tenants/clinic/webhooks", body)
+	}
+	if got := w.do(200, "GET", "tenants/clinic/webhooks", ""); strings.Contains(got, "whsec") || !strings.Contains(got, `"types":["Observation"]`) || !strings.Contains(got, `"active":true`) {
+		t.Errorf("webhooks %s", got)
+	}
+	w.do(400, "PATCH", "tenants/clinic/webhooks/lab", `{"url":"http://lab.example.org"}`)
+	w.do(204, "PATCH", "tenants/clinic/webhooks/lab", `{"active":false,"types":[]}`)
+	w.has(w.do(200, "GET", "tenants/clinic/webhooks", ""), `"types":[]`, `"active":false`, "lab.example.org/x")
+	w.do(404, "PATCH", "tenants/clinic/webhooks/no", `{"active":false}`)
+	w.do(404, "DELETE", "tenants/clinic/webhooks/no", "")
+	w.do(404, "POST", "tenants/clinic/webhooks/no/retry", "")
+	w.do(204, "POST", "tenants/clinic/webhooks/lab/retry", "")
+	w.do(204, "DELETE", "tenants/clinic/webhooks/lab", "")
+	w.has(w.do(200, "GET", "tenants/clinic/webhooks", ""), `{"webhooks":[]}`)
+
+	w.audited("clinic", "tenant-create:1 issuer-set:2 tenant-change:2 webhook-create:1 webhook-change:1 webhook-retry:1 webhook-delete:1")
 }
 
 // audited checks how often each action is in the audit, always with the name of the administrator.
@@ -280,7 +299,7 @@ func TestRoutes(t *testing.T) {
 	for _, r := range routes {
 		exist = append(exist, r.Pattern+" "+r.Scope)
 		method, path, _ := strings.Cut(r.Pattern, " ")
-		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0").Replace(path)
+		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0", "{webhook}", "x").Replace(path)
 		for token, status := range map[string]int{
 			"":                         401,
 			w.tokenOf(w.other, Manage): 401, // a login server that is not the one for administrators

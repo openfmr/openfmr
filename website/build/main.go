@@ -44,6 +44,7 @@ var groups = []struct {
 		{Name: "changes", About: "Don't overwrite other people's changes, and know what each error means."},
 		{Name: "transactions", About: "Save a whole visit at once, or load a screen with one request."},
 		{Name: "bulk", About: "Move records from and to other systems, as files."},
+		{Name: "notify", About: "Get a message when a record changes, instead of asking again and again."},
 		{Name: "validation", About: "What is checked before a record is saved, and how to check without saving."},
 		{Name: "samples", About: "One example of each kind of request, with its answer."},
 	}},
