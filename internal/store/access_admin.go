@@ -95,7 +95,11 @@ func ShowAccess(ctx context.Context, conn *pgx.Conn, k AccessKey) (rule AccessRu
 
 // asTenant runs fn in a transaction for the tenant with this slug.
 func asTenant(ctx context.Context, conn *pgx.Conn, slug string, fn func(tx pgx.Tx, tenant int) error) error {
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	return asTenantWith(ctx, conn, pgx.TxOptions{}, slug, fn)
+}
+
+func asTenantWith(ctx context.Context, conn *pgx.Conn, options pgx.TxOptions, slug string, fn func(tx pgx.Tx, tenant int) error) error {
+	return pgx.BeginTxFunc(ctx, conn, options, func(tx pgx.Tx) error {
 		var tenant int
 		err := tx.QueryRow(ctx, `SELECT tenant_id FROM tenant WHERE slug = $1`, slug).Scan(&tenant)
 		if errors.Is(err, pgx.ErrNoRows) {

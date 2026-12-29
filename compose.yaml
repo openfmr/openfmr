@@ -10,6 +10,7 @@ services:
       OPENFMR_ADMIN_DATABASE_URL: postgres://postgres:openfmr-dev@postgres:5432/postgres
       # For commands such as: docker compose exec openfmr /openfmr package list
       OPENFMR_OWNER_DATABASE_URL: postgres://openfmr_owner:openfmr-dev@postgres:5432/openfmr_dev
+      OPENFMR_PUBLIC_URL: http://127.0.0.1:${OPENFMR_PORT:-8080}
     # 127.0.0.1 keeps it private to this computer. Don't remove it.
     ports: ["127.0.0.1:${OPENFMR_PORT:-8080}:${OPENFMR_PORT:-8080}"]
     depends_on:

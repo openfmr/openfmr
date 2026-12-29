@@ -100,7 +100,7 @@ The server must **refuse to start** if its role is a superuser, has `BYPASSRLS`,
 | Schema per tenant | Same migration burden, with weaker isolation than separate databases |
 | Shared tables without RLS | One missing `WHERE` clause becomes a data breach |
 
-A tenant with strict residency or isolation needs can later be placed in its own database using this same schema. The cost of sharing is that restoring **one** tenant from backup needs a dedicated export tool. That tool is required before the first pilot.
+A tenant with strict residency or isolation needs can later be placed in its own database using this same schema. The cost of sharing is that restoring **one** tenant from backup needs a dedicated export tool. That tool is `openfmr tenant export` and `restore`. The file has no row numbers and no search index, because both are made again when it is restored. So its format depends less on this schema, and a restored tenant fits beside others.
 
 ## Schema
 
@@ -554,7 +554,9 @@ A caller either reaches **every patient** or is **limited** to a set of patients
 - Searches record the query, and the patients returned in `audit_patient`. **Audit rows are therefore patient data** and need the same protection.
 - The server cannot change audit rows, but a database administrator can. For tamper evidence, production systems should also stream audit records to separate write-once storage.
 
-**Retention** is set per tenant. Tenants share the monthly partitions of `audit_event` and `audit_patient`, so a partition can only be dropped once it is past the longest retention period of any tenant in it. Rows for tenants with shorter periods are deleted earlier by a separate job running as `openfmr_owner`. Until a retention period is set, audit records are kept.
+**Retention** is set per tenant in `tenant.audit_days`. `openfmr audit clean` deletes older rows in small transactions as `openfmr_owner`, and saves how many in the audit. Until a period is set, audit records are kept.
+
+Tenants share the monthly partitions of `audit_event` and `audit_patient`, so a partition can only be dropped once it is past the longest retention period of any tenant in it. Nothing drops partitions yet; deleting rows is enough until tables get very large.
 
 A scheduled job creates monthly partitions ahead of time. The default partition catches anything it misses, and rows there should raise an alert.
 

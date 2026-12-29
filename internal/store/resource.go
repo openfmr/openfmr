@@ -355,7 +355,7 @@ func (t *Tx) prepareIndex(ctx context.Context, r Record, d Document) (*indexer, 
 	if err != nil {
 		return nil, err
 	}
-	return t.newIndexer(ctx, d.Values, patients)
+	return t.prepareIndexer(ctx, d.Values, patients)
 }
 
 // lockPatients makes sure every patient in ids exists, and keeps them from being

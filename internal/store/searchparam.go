@@ -142,14 +142,14 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 		if err != nil {
 			return total, fmt.Errorf("tenant %s: %w", tn.Slug, err)
 		}
-		base := strings.TrimSuffix(publicURL, "/") + "/" + tn.Slug + "/fhir"
+		base := tenantBase(publicURL, tn.Slug)
 		for last, more := int64(0), true; more; {
 			err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1::int::text, true)`, tn.ID); err != nil {
 					return err
 				}
 				t := &Tx{tx: tx, tenant: tn.ID, params: params, access: access{all: true}}
-				n, err := t.reindexSome(ctx, resourceType, base, zone, &last)
+				n, err := t.reindexSome(ctx, resourceType, base, zone, &last, false)
 				total, more = total+n, n > 0
 				return err
 			})
@@ -161,7 +161,8 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 	return total, nil
 }
 
-func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *time.Location, last *int64) (int, error) {
+// reindexSome indexes the next records after last. New ones have no rows in the index tables yet.
+func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *time.Location, last *int64, isNew bool) (int, error) {
 	rows, err := t.tx.Query(ctx, `SELECT rid, id, content::text FROM resource
 		WHERE tenant_id = $1 AND res_type = $2 AND rid > $3 AND NOT deleted ORDER BY rid LIMIT 200 FOR UPDATE`,
 		t.tenant, resourceType, *last)
@@ -182,37 +183,45 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 		// and searches would silently miss those records.
 		return 0, errors.New("existing records must be indexed again, which needs the server's address: set OPENFMR_PUBLIC_URL")
 	}
-	for _, r := range list {
+	// Everything is asked for and saved together, because a trip to the database for every record is slow.
+	values := make([]*search.Values, len(list))
+	var ids []string
+	for i, r := range list {
 		*last = r.RID
 		o, err := fhir.Parse(r.Content)
 		if err != nil {
 			return 0, fmt.Errorf("%s/%s: %w", resourceType, r.ID, err)
 		}
-		values, issues := search.Extract(resourceType, o, base, zone)
+		v, issues := search.Extract(resourceType, o, base, zone)
 		if len(issues) > 0 {
 			return 0, fmt.Errorf("%s/%s: %s", resourceType, r.ID, issues[0].Message)
 		}
-		patients, err := t.patientRows(ctx, slices.Concat(values.Compartment, []string{values.Patient}))
-		if err != nil {
-			return 0, err
+		values[i], ids = v, append(append(ids, v.Compartment...), v.Patient)
+	}
+	slices.Sort(ids)
+	patients, err := t.patientRows(ctx, slices.Compact(ids))
+	if err != nil {
+		return 0, err
+	}
+	systems, err := t.saveSystems(ctx, values...)
+	if err != nil {
+		return 0, err
+	}
+	batch := &pgx.Batch{}
+	for i, r := range list {
+		x := newIndexer(values[i], systems, patients)
+		batch.Queue(`UPDATE resource SET `+setColumns+` WHERE tenant_id = $1 AND rid = $2`, append([]any{t.tenant, r.RID}, x.args()...)...)
+		if !isNew {
+			t.queueClear(batch, r.RID)
 		}
-		x, err := t.newIndexer(ctx, values, patients)
-		if err != nil {
-			return 0, err
-		}
-		if _, err := t.tx.Exec(ctx, `UPDATE resource SET `+setColumns+` WHERE tenant_id = $1 AND rid = $2`,
-			append([]any{t.tenant, r.RID}, x.args()...)...); err != nil {
-			return 0, err
-		}
-		if err := errors.Join(t.clearIndex(ctx, r.RID), t.saveIndex(ctx, r.RID, resourceType, x)); err != nil {
-			return 0, fmt.Errorf("%s/%s: %w", resourceType, r.ID, err)
-		}
+		t.queueIndex(batch, r.RID, resourceType, x)
 		// The rules for reading the current version and for reading it from history must agree.
-		if _, err := t.tx.Exec(ctx, `UPDATE resource_version v SET patients = $3 FROM resource r
+		batch.Queue(`UPDATE resource_version v SET patients = $3 FROM resource r
 			WHERE r.tenant_id = $1 AND r.rid = $2 AND v.tenant_id = $1 AND v.rid = $2 AND v.version_id = r.version_id`,
-			t.tenant, r.RID, x.compartment(resourceType, r.RID)); err != nil {
-			return 0, err
-		}
+			t.tenant, r.RID, x.compartment(resourceType, r.RID))
+	}
+	if err := t.tx.SendBatch(ctx, batch).Close(); err != nil {
+		return 0, err
 	}
 	return len(list), nil
 }
