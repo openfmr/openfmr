@@ -253,6 +253,81 @@ func TestSearchesUseIndexes(t *testing.T) {
 	}
 }
 
+// Right after many records were saved, PostgreSQL knows nothing about them yet and expects to find
+// one. It must not choose a plan that is only good for one: that took 27 seconds for 350 records.
+func TestSearchWithoutStatistics(t *testing.T) {
+	s, a, _ := open(t)
+	ctx := t.Context()
+	admin := testdb.Connect(t, strings.Replace(ownerURL(s), "openfmr_owner:test@", "postgres:test@", 1))
+	param := func(name string) int { return s.params.ids[name] }
+	for _, x := range []struct {
+		sql  string
+		args []any
+	}{
+		{`ALTER TABLE resource SET (autovacuum_enabled = false)`, nil},
+		{`ALTER TABLE resource_extra_code SET (autovacuum_enabled = false)`, nil},
+		{`ALTER TABLE idx_token SET (autovacuum_enabled = false)`, nil},
+		{`ALTER TABLE idx_quantity SET (autovacuum_enabled = false)`, nil},
+		{`INSERT INTO resource (tenant_id, res_type, id, version_id, last_updated, content, s_code, s_start, s_end, s_low, s_high)
+			SELECT 1, 'Observation', 'o' || n, 1, now(), '{"resourceType":"Observation"}', 'c' || n % 4, now(), now(), n, n FROM generate_series(1, 400) n`, nil},
+		{`INSERT INTO resource_extra_code (tenant_id, rid, res_type, system, code, s_start, s_end, s_low, s_high)
+			SELECT 1, rid, res_type, 0, 'x' || s_code, s_start, s_end, s_low, s_high FROM resource`, nil},
+		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high)
+			SELECT 1, rid, p, 'mg', s_low, s_high, s_low, s_high FROM resource, unnest($1::int[]) p`,
+			[]any{[]int{param("Observation.value-quantity"), param("Observation.combo-value-quantity")}}},
+		{`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) SELECT 1, rid, $1, 0, 'k' || rid % 4, 1 FROM resource`, []any{param("Observation.component-code")}},
+		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high, part)
+			SELECT 1, rid, $1, 'mg', s_low, s_high, s_low, s_high, 1 FROM resource`, []any{param("Observation.component-value-quantity")}},
+	} {
+		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
+			t.Fatalf("%s: %v", x.sql, err)
+		}
+	}
+	for _, tt := range []struct {
+		query string
+		pages int
+	}{
+		{"combo-code-value-quantity=c1$gt5,k2$gt5", 3000}, // was 522,765
+		{"component-code-value-quantity=k1$gt5", 3000},    // was 389,593
+		// This is not a list of alternatives, so it is written in another way. Counting still compares
+		// each match with every number. That is slower than it must be, but only until there are statistics.
+		{"code-value-quantity=c1$gt5", 10000},
+	} {
+		query := tt.query
+		form, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q, err := search.Parse("Observation", form, "http://x/aa/fhir", time.UTC, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, what := range []string{"rows", "count"} {
+			err = s.InTenant(ctx, a, everyone, func(tx *Tx) error {
+				b, err := tx.newBuilder(ctx, q)
+				if err != nil {
+					return err
+				}
+				var sql string
+				if what == "rows" {
+					sql, _ = b.selectRows(segment{limit: 21})
+				} else {
+					sql = b.count()
+				}
+				pages, out, err := explain(ctx, tx, sql, b.args)
+				t.Logf("%6d pages  %s %s", pages, what, query)
+				if pages > tt.pages {
+					t.Errorf("%s of %s read %d pages\n%s", what, query, pages, out)
+				}
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 // explain runs a query and returns the number of pages it read, and its plan.
 func explain(ctx context.Context, tx *Tx, sql string, args []any) (pages int, out []byte, err error) {
 	if err := tx.tx.QueryRow(ctx, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) "+sql, args...).Scan(&out); err != nil {
