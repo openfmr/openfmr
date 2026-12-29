@@ -76,12 +76,64 @@ openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audien
 
 **Good to know**
 
-- Members reach the patients of all their teams and those on their own list. What they may do with the records is up to the scopes in their token.
+- Members reach the patients of all their teams, those on their own list, and those whom they asked for [in an emergency](#in-an-emergency). What they may do with the records is up to the scopes in their token.
 - `team set` replaces the options of a team and keeps its lists. `team remove` takes users or patients off the lists, and `team delete` ends the team.
 - **To block a user, take them out of their teams too**, or stop their login. An empty list of patients is not enough, because the teams still count.
 - Whoever is listed for a team is limited from then on, also when their login server has `-users all`. Groups in a token only add patients: they don't limit somebody who reaches everybody.
 - **Whoever may change a visit or care team decides which team reaches the patient.** Limited callers can only do that for patients whom they already reach, so nobody can let themselves in.
 - The audit names the caller's teams with each request that succeeded.
+
+## In an emergency
+
+Sometimes a user needs a patient whom they can't reach, and nobody can change the teams in time. If their team may do so, they give a reason and reach that one patient for a few hours. Nobody has to approve it. Instead, you look at each use afterwards.
+
+**1. Allow it for a team.** Nobody can use it until you do. This lets the members of `on-call` reach a patient for 4 hours at a time:
+
+```sh
+openfmr team set -slug clinic -team on-call -emergency-hours 4
+```
+
+`team set` replaces all options of a team, so repeat those that it has.
+
+**2. The user asks for the patient,** with their normal token and in the same way from any program:
+
+```
+POST /clinic/fhir/Patient/p9/$emergency-access
+
+{
+  "resourceType": "Parameters",
+  "parameter": [{ "name": "reason", "valueString": "Unconscious in the emergency room" }]
+}
+```
+
+They can't search for a patient whom they can't see. If they have a card or a number instead of the id, they leave out `p9` and add a second parameter:
+
+```json
+{ "name": "identifier", "valueIdentifier": { "system": "https://example.org/card", "value": "1001" } }
+```
+
+The answer has the `patient` and `until` when. From the next request on they reach that patient, with whatever the scopes in their token allow.
+
+| Status | Means |
+|---|---|
+| `403` | They are in no team that may do this, the token is for one patient only or doesn't allow reading a Patient, or they reach every patient already |
+| `404` | There is no such patient |
+| `412` | Several patients have this identifier. Add its `system`, or use the id |
+| `429` | They have asked 50 times in 24 hours. Patients who don't exist count too, so that nobody can try all numbers |
+
+**3. Look at each use.** This is what keeps people from being curious:
+
+```sh
+openfmr emergency list   -slug clinic
+openfmr emergency review -slug clinic -id ID -note "Spoke to the doctor, was right"
+openfmr emergency end    -slug clinic -id ID
+```
+
+- `list` shows those that nobody has reviewed, with the user, the patient and the reason. `-all` shows the others too. Reasons can hold health information, so protect the list.
+- `end` stops it at once. It also ends when the user leaves the team.
+- In the audit, `emergency` is true for each request about such a patient while it ran.
+- **See whether the user saved a visit for the patient.** If it is on their own ward, their team reaches the patient for as long as that visit lasts.
+- They are kept as long as the audit.
 
 If **all** staff may see all patients, say so once for the login server, and list only the exceptions:
 
@@ -126,6 +178,7 @@ Which patients a record belongs to follows from its content, such as the `subjec
 - **A record they may not see looks exactly like one that does not exist**: `404`, or missing from the results, the total and the included records. Searching through links does not use it either.
 - **History** shows only the versions that belonged to their patients. If the record now belongs to somebody else, all of it is hidden.
 - **They can't choose the id of a new record.** `PUT` only changes records that exist; use `POST` to create one. Otherwise the answer would show which ids are in use.
+- **They can ask for one more patient** [in an emergency](#in-an-emergency), if their team may.
 - **They can't create a Patient**, because a new patient is on nobody's list. A team [can allow it](#teams-such-as-a-ward).
 - **They can only refer to their own patients.** Another patient gives the same error as one that does not exist.
 - **History of a type and `$everything`** hold only what they may see, without a hint that there is more.

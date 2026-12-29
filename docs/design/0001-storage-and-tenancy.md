@@ -527,7 +527,7 @@ RLS separates tenants. Rules inside a tenant, such as "this app may read only th
 
 ### What the first version does
 
-A caller either reaches **every patient** or is **limited** to a set of patients. How to set this up is in the [guide](../guide/access.md). Access by ward, organisation or care team is in [design 0004](0004-access-by-team.md).
+A caller either reaches **every patient** or is **limited** to a set of patients. How to set this up is in the [guide](../guide/access.md). Access by ward, organisation or care team is in [design 0004](0004-access-by-team.md), and emergency access in [design 0006](0006-emergency-access.md).
 
 **Where the set comes from.** One answer covers a whole request:
 

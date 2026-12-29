@@ -47,6 +47,13 @@ curl -s -X PATCH $TEAMS/ward-3 -H "Authorization: Bearer $ADMIN" \
 curl -s $TEAMS -H "Authorization: Bearer $ADMIN"
 ```
 
+**5. Let the ward reach a patient [in an emergency](access.md#in-an-emergency),** for 4 hours and with a reason, and see who did:
+
+```sh
+curl -s -X PUT $TEAMS/ward-3 -H "Authorization: Bearer $ADMIN" -d '{"keepDays":7,"newPatients":true,"emergencyHours":4}'
+curl -s http://127.0.0.1:8080/admin/v1/tenants/$SLUG/emergencies -H "Authorization: Bearer $ADMIN"
+```
+
 [Who sees which patients](access.md) explains the rules. They are the same as with the commands.
 
 ## All addresses
@@ -61,8 +68,10 @@ They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.jso
 | `GET` `/tenants/{slug}/access` | Lists the users and apps that have an entry |
 | `GET` `PUT` `PATCH` `/tenants/{slug}/access/user?issuer=...&user=...` | Shows one entry, replaces it, or changes it with `{"add":[...]}` or `{"remove":[...]}` |
 | `GET` `/tenants/{slug}/teams` | Lists the teams |
-| `GET` `PUT` `DELETE` `/tenants/{slug}/teams/{name}` | Shows a team, makes it or replaces its options, or deletes it: `visit`, `organization`, `careTeam`, `keepDays`, `newPatients` |
+| `GET` `PUT` `DELETE` `/tenants/{slug}/teams/{name}` | Shows a team, makes it or replaces its options, or deletes it: `visit`, `organization`, `careTeam`, `keepDays`, `newPatients`, `emergencyHours` |
 | `PATCH` `/tenants/{slug}/teams/{name}` | Changes its lists: `addUsers`, `removeUsers`, `addPatients`, `removePatients` |
+| `GET` `/tenants/{slug}/emergencies` | Lists who used [emergency access](access.md#in-an-emergency), for whom and why. Without `?all=true`, only those that nobody has reviewed |
+| `PATCH` `/tenants/{slug}/emergencies/{id}` | Marks one as reviewed with `{"reviewed":true,"note":"..."}`, or ends it at once with `{"end":true}` |
 | `GET` `POST` `/tenants/{slug}/webhooks` | Lists programs that are [told about changes](notify.md), or adds one |
 | `PATCH` `DELETE` `/tenants/{slug}/webhooks/{name}`, `POST` `.../retry` | Changes or removes one, or sends again what failed |
 | `GET` `/packages`, `/tenants/{slug}/packages` | Lists [packages](packages.md) |
@@ -86,7 +95,7 @@ openfmr admin
 
 | Scope | Allows |
 |---|---|
-| `openfmr.view` | Looking at settings and access lists |
+| `openfmr.view` | Looking at settings and access lists, and at the reasons for emergency access, which can hold health information |
 | `openfmr.manage` | Changing them too, in **every** organisation |
 
 **Whoever has `openfmr.manage` can give themselves access to every record.** So:
@@ -97,7 +106,7 @@ openfmr admin
 
 ## Who changed what
 
-Every change is saved in the audit of the organisation, with the name of the administrator. So is looking at an access list or a team, because they name patients. Refused requests are in the log of the program.
+Every change is saved in the audit of the organisation, with the name of the administrator. So is looking at an access list, a team or emergency access, because they name patients. Refused requests are in the log of the program.
 
 ## Only as a command
 

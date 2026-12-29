@@ -47,6 +47,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - Several tenants in one database, kept apart by the program and again by PostgreSQL
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/`, `user/` and `patient/` scopes
 - [Limiting users and apps to some patients](docs/guide/access.md), or a ward to the patients who are there now. Everything else stays hidden, also from searches, totals and history
+- [A way in for an emergency](docs/guide/access.md#in-an-emergency), if you allow it: one patient, for a reason, for a few hours, and marked for review
 - An audit record for every request from an identified caller, saved before the answer is sent
 - [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and [checking records against them](docs/guide/validation.md#national-profiles)
 - [Searching by what a package defines](docs/guide/packages.md#search-by-what-a-package-defines), such as an extension of your country, without stopping the server
@@ -61,7 +62,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 
 ## What comes next
 
-Emergency access to a patient of another team. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
+Load tests, an outside security review, and then version 1.0. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says more.
 
 **Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
 

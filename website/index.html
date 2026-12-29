@@ -85,6 +85,7 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 <div><h3>Searches by what your country adds</h3><p>A national package can define its own searches, such as patients by district. They work without stopping the server. <a href="/guide/packages/#search-by-what-a-package-defines">How it works</a></p></div>
 <div><h3>Checks without saving</h3><p>Send a record to <code>$validate</code> to test your own system’s data. The answer also says what was not checked. <a href="/guide/validation/#check-without-saving">How to use it</a></p></div>
 <div><h3>Limits who sees which patients</h3><p>A person or an app can be limited to certain patients, or a ward to the patients who are there now. All other patients’ records stay hidden, also from search results and totals. <a href="/guide/access/">How access works</a></p></div>
+<div><h3>Opens a patient in an emergency</h3><p>If you allow it, a doctor gives a reason and reaches one more patient for a few hours. Each use is listed for you to review. <a href="/guide/access/#in-an-emergency">How it works</a></p></div>
 <div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="/guide/search/">What you can search for</a></p></div>
 <div><h3>Follows links between records</h3><p>Find test results by the patient’s name, or patients by their test results, in one search.</p></div>
 <div><h3>Keeps every version</h3><p>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</p></div>
@@ -116,12 +117,14 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 
 <section class="band not">
 <div>
-<h2>What is still missing</h2>
-<p>Check whether you can do without this before you use OpenFMR with real patients. We build it next. After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0.</p>
-<p><a href="/guide/scope/">What is ready, and what to do until then</a></p>
+<h2>What comes before version 1.0</h2>
+<p>Until this is done, whoever runs OpenFMR with real patients must judge the risk, and should have the installation tested by somebody independent first.</p>
+<p><a href="/guide/scope/">What is ready, and what we leave out</a></p>
 </div>
 <ol>
-<li>Emergency access to a patient of another team, with a reason</li>
+<li>Load tests with many records and users</li>
+<li>A security review by somebody outside</li>
+<li>A speed test against other FHIR servers that anyone can repeat</li>
 </ol>
 </section>
 
