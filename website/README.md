@@ -3,7 +3,10 @@
 Static pages without JavaScript, and nothing loaded from other companies.
 
 - `index.html` is the home page.
-- The pages under `/guide/` are made from [docs/guide](../docs/guide) and [api/samples.json](../api/samples.json), so each guide is written only once. `build/main.go` has their order; add a new guide there.
+- The pages under `/guide/` are made from [docs/guide](../docs/guide) and [api/samples.json](../api/samples.json), so each guide is written only once.
+- The pages under `/design/` are made from [docs/design](../docs/design) in the same way.
+
+`build/main.go` has the order of both. Add a new page there; the build stops if one is missing.
 
 To see it all:
 
