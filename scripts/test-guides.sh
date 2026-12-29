@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 block() { awk -v start="^\`\`\`$1\$" '$0 ~ start {on=1; next} /^```/ {on=0} on' "docs/guide/$2.md" | sed "s/127\.0\.0\.1:8080/127.0.0.1:$port/g"; }
 
 failed=0
-for guide in start visit changes transactions login backup bulk manage; do
+for guide in start visit changes transactions login backup bulk manage notify; do
 	block sh $guide >"$work/$guide.sh"
 	block python $guide >"$work/$guide.py"
 	[ -s "$work/$guide.sh" ] || { echo "FAILED  $guide has no commands"; failed=1; continue; }

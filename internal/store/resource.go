@@ -324,7 +324,7 @@ func (t *Tx) insert(ctx context.Context, r *Record, d Document) (created bool, e
 	return true, t.addVersion(ctx, rid, *r, x.compartment(r.Type, rid))
 }
 
-// addVersion saves r to the history. patients are the row numbers of the patients it belongs to.
+// addVersion saves r to the history, and for the webhooks that want to know. patients are the row numbers of the patients it belongs to.
 func (t *Tx) addVersion(ctx context.Context, rid int64, r Record, patients []int64) error {
 	var content []byte
 	var dict *int
@@ -338,10 +338,15 @@ func (t *Tx) addVersion(ctx context.Context, rid int64, r Record, patients []int
 		}
 		dict = &c.id
 	}
-	_, err := t.tx.Exec(ctx, `
-		INSERT INTO resource_version (tenant_id, rid, version_id, res_type, last_updated, method, content, dict_id, patients)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-		t.tenant, rid, r.Version, r.Type, r.LastUpdated, r.Method, content, dict, patients)
+	tag, err := t.tx.Exec(ctx, `
+		WITH version AS (
+			INSERT INTO resource_version (tenant_id, rid, version_id, res_type, last_updated, method, content, dict_id, patients)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		)
+		INSERT INTO webhook_delivery (tenant_id, webhook_id, res_type, res_id, version_id, method, changed_at)
+		SELECT $1, webhook_id, $4, $10, $3, $6, $5 FROM webhook WHERE tenant_id = $1 AND active AND (types = '{}' OR $4 = ANY(types))`,
+		t.tenant, rid, r.Version, r.Type, r.LastUpdated, r.Method, content, dict, patients, r.ID)
+	t.notify = t.notify || tag.RowsAffected() > 0
 	return err
 }
 

@@ -25,6 +25,8 @@ type Store struct {
 	codecs *codecs
 	params *searchParams
 
+	changed chan struct{}
+
 	definitions *definitionCache
 }
 
@@ -58,7 +60,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}, definitions: &definitionCache{}}
+	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}, definitions: &definitionCache{}, changed: make(chan struct{}, 1)}
 	if err := s.check(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -140,6 +142,7 @@ type Tx struct {
 	params *searchParams
 
 	definitions *definitionCache
+	notify      bool // a webhook must be told about a change
 }
 
 // InTenant runs fn in a transaction for one tenant and one caller. If fn returns an error, nothing
@@ -148,13 +151,21 @@ func (s *Store) InTenant(ctx context.Context, t Tenant, c Caller, fn func(*Tx) e
 	if t.id == 0 {
 		return errors.New("store: no tenant")
 	}
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		x := &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params, definitions: s.definitions}
+	var x *Tx
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		x = &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params, definitions: s.definitions}
 		if err := x.findAccess(ctx, c); err != nil {
 			return err
 		}
 		return fn(x)
 	})
+	if err == nil && x.notify {
+		select {
+		case s.changed <- struct{}{}:
+		default: // somebody has yet to look, and will find this change too
+		}
+	}
+	return err
 }
 
 // Audit saves an audit record in its own transaction, for a request that was refused or failed.

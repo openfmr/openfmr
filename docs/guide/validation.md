@@ -96,7 +96,7 @@ If the record breaks FHIR's own rules, correct that first. Its profiles are chec
 
 ## Not stored
 
-`Parameters` is only meant for requests. `Subscription` is refused because the server does not send notifications yet, and saving one would suggest that it does.
+`Parameters` is only meant for requests. `Subscription` is refused because saving one would suggest that it works. Notifications are [set up by an administrator](notify.md) instead.
 
 ## How this is tested
 

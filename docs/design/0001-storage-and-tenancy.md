@@ -579,6 +579,18 @@ Tenants share the monthly partitions of `audit_event` and `audit_patient`, so a 
 
 A scheduled job creates monthly partitions ahead of time. The default partition catches anything it misses, and rows there should raise an alert.
 
+## Notifications
+
+A webhook is told that a record changed, with its type, id and version. `internal/notify` sends the messages, from the queue in `webhook_delivery`.
+
+- **The queue is filled by the statement that saves the version.** So nothing is sent for a change that was undone, and no saved change is forgotten.
+- **Messages have no content.** The receiver reads the record with its own token, and all access rules and the audit apply as always. This also means that a wrong address gives away ids, not health data.
+- **Only management functions choose where to send.** The server can read `webhook` but not change it, so a mistake in the server can't redirect messages. Redirects are not followed.
+- A message is taken for two minutes, then sent without a transaction open, then deleted. If the server stops in between, another sends it again. So a change can arrive twice, but is never lost.
+- Each tenant is worked on by itself, at most eight at a time per server, and all its receivers together. A slow receiver holds up only its own tenant.
+- `tenant.notifies` tells the server which tenants to look at, because without choosing a tenant it can't see any other table.
+- FHIR's `Subscription` in R4 lets any client with a token choose an address and a search. Checking each change against all these searches, for what each subscriber may see, is a large part that can leak data. It can be added later on the same queue.
+
 ## Packages
 
 National profiles and code lists come from FHIR packages. `openfmr package` adds them as `openfmr_owner`; the server only reads them, and never downloads anything.

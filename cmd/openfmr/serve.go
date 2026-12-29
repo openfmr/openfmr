@@ -14,6 +14,7 @@ import (
 
 	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/config"
+	"github.com/openfmr/openfmr/internal/notify"
 	"github.com/openfmr/openfmr/internal/server"
 	"github.com/openfmr/openfmr/internal/store"
 )
@@ -52,6 +53,10 @@ func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL st
 	defer db.Close()
 	server.New(db, auth.New(db), log, publicURL, version()).Register(mux)
 
+	stop, cancel := context.WithCancel(ctx)
+	sent := make(chan struct{})
+	go func() { notify.Run(stop, db, log); close(sent) }()
+	defer func() { cancel(); <-sent }() // before the database is closed
 	log.Info("starting", "public_url", publicURL)
 	return listen(ctx, listener, mux, log)
 }

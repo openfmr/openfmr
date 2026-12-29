@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -79,6 +80,7 @@ var readOnly = []string{
 	`INSERT INTO access_patient (tenant_id, user_id, patient_rid) SELECT 1, (SELECT max(user_id) FROM access_user), rid FROM resource`,
 	`WITH p AS (INSERT INTO package (name, version, title, fhir_version, checksum) VALUES ('x', '1', '', '4.0.1', '') RETURNING package_id)
 		INSERT INTO tenant_package (tenant_id, package_id, chosen) SELECT 1, package_id, true FROM p`,
+	`INSERT INTO webhook (tenant_id, name, url, types, secret) VALUES (1, 'x', '', '{}', '')`,
 }
 
 func TestTenantsCannotReachEachOther(t *testing.T) {
@@ -109,6 +111,13 @@ func TestTenantsCannotReachEachOther(t *testing.T) {
 			t.Errorf("the server changed who may reach what: %s: %v", sql, err)
 		}
 	}
+
+	// This one needs a webhook, so it comes after the others.
+	const delivery = `INSERT INTO webhook_delivery (tenant_id, webhook_id, res_type, res_id, version_id, method, changed_at) SELECT 1, rid, 'Patient', 'p', 1, 'PUT', now() FROM resource`
+	if _, err := admin.Exec(ctx, `INSERT INTO webhook_delivery (tenant_id, webhook_id, res_type, res_id, version_id, method, changed_at) SELECT 1, webhook_id, 'Patient', 'p', 1, 'PUT', now() FROM webhook`); err != nil {
+		t.Fatal(err)
+	}
+	oneRow := append(slices.Clone(oneRow), delivery)
 
 	rows, _ := s.pool.Query(ctx, `SELECT c.relname FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'tenant_id'
 		WHERE c.relkind IN ('r', 'p') AND NOT c.relispartition AND c.relrowsecurity`)
