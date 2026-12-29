@@ -558,6 +558,16 @@ A caller either reaches **every patient** or is **limited** to a set of patients
 
 A scheduled job creates monthly partitions ahead of time. The default partition catches anything it misses, and rows there should raise an alert.
 
+## Packages
+
+National profiles and code lists come from FHIR packages. `openfmr package` adds them as `openfmr_owner`; the server only reads them, and never downloads anything.
+
+- **A package is stored once**, however many tenants use it. With everything it depends on, one can hold over 400 MB of definitions.
+- `tenant_package` lists what a tenant uses: the packages it chose, and all that they depend on. Row-level security on `package`, `package_dependency` and `package_definition` shows the server only those, because a package can be private.
+- **A version never changes**, and a link to a dependency stays once it is made. So adding a package never changes what records are checked against, except where something was missing.
+- Definitions are kept as published. The form that the validator needs is made from them when they are used, so improving it needs no new import.
+- By default, a record that breaks a profile will still be saved. A tenant will be able to refuse such records. Otherwise, choosing a package could stop a working system.
+
 ## Keeping storage small
 
 | Choice | Effect |
