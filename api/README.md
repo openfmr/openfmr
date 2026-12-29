@@ -3,6 +3,7 @@
 **Everything an application needs is here, over plain HTTP and JSON.** No product may use anything else, such as the engine's database or Go code.
 
 - **Records, search, history, transactions and `$validate`** follow [FHIR R4](https://hl7.org/fhir/R4/http.html), so existing FHIR libraries work. Each server lists what it can do at `/{tenant}/fhir/metadata`. Our limits are in the guides on [search](../docs/guide/search.md), [transactions](../docs/guide/transactions.md) and [validation](../docs/guide/validation.md).
+- **Many records at once**: `$export` follows the FHIR Bulk Data standard. `POST $import` is our own, because FHIR has none. It takes the same files and answers with a FHIR `Parameters` resource. Both are explained in the [guide](../docs/guide/bulk.md).
 - **Everything else** is in [openapi.json](openapi.json). Tools for most languages can turn it into typed code.
 - **[samples.json](samples.json)** shows requests and their answers, to run in order on an empty tenant. An answer can hold more than the sample shows. You can test your own program against them before a server exists.
 

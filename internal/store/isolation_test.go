@@ -69,6 +69,8 @@ var oneRow = []string{
 	`INSERT INTO search_system (tenant_id, uri) VALUES (1, 'x')`,
 	`INSERT INTO audit_event (tenant_id, request_id, issuer, subject, action, outcome) VALUES (1, 'r', 'i', 's', 'read', 'success')`,
 	`INSERT INTO audit_patient (tenant_id, patient_id, occurred_at, audit_id) VALUES (1, 'p', now(), gen_random_uuid())`,
+	`INSERT INTO bulk_export (tenant_id, export_id, issuer, subject, request, as_of) VALUES (1, 'x', 'i', 's', '', now())`,
+	`INSERT INTO bulk_export_file (tenant_id, export_id, number, res_type, deleted, rids, versions) VALUES (1, 'x', 1, 'Patient', false, '{}', '{}')`,
 }
 
 // readOnly is the same for the tables that the server may only read.

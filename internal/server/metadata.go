@@ -63,6 +63,11 @@ func (s *Server) metadata(r *request) *response {
 		if len(backLinks[typ]) > 0 {
 			resource["searchRevInclude"] = backLinks[typ]
 		}
+		if typ == "Patient" {
+			resource["operation"] = append(resource["operation"].([]any), fhir.Object{
+				"name": "export", "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/patient-export",
+			})
+		}
 		resources = append(resources, resource)
 	}
 	body, err := fhir.Marshal(fhir.Object{
@@ -85,6 +90,10 @@ func (s *Server) metadata(r *request) *response {
 			},
 			"resource":    resources,
 			"interaction": []any{fhir.Object{"code": "transaction"}, fhir.Object{"code": "batch"}},
+			"operation": []any{fhir.Object{
+				"name": "export", "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/export",
+				"documentation": "Supports _type, _since and _outputFormat. The files can be saved again with POST [base]/$import, for which FHIR has no definition.",
+			}},
 		}},
 	})
 	if err != nil {

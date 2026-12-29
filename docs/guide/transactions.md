@@ -91,7 +91,7 @@ Entries of a batch can't refer to each other by `urn:uuid:`.
 
 ## Limits and permissions
 
-- At most 500 entries and 2 MB in one Bundle.
+- At most 500 entries and 2 MB in one Bundle. For more, [import a file](bulk.md).
 - A transaction can change each record only once.
 - Every entry needs its own [permission](login.md), and reaches only the [patients that the caller may see](access.md). There is no way around either with a Bundle.
 - The audit has a record for the Bundle and one for each entry, with the same request id.
