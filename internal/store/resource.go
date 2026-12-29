@@ -42,6 +42,10 @@ type Document struct {
 	Patients []string // ids of the local patients it refers to; they must exist
 	Values   *search.Values
 	Patch    bool // it was made by changing parts of the saved one
+
+	// For search parameters from packages, as in [search.Extract].
+	Base string
+	Zone *time.Location
 }
 
 // LockCondition makes other transactions that lock the same conditions wait until this one ends.
@@ -396,7 +400,11 @@ func (t *Tx) prepareIndex(ctx context.Context, r Record, d Document) (*indexer, 
 	if err != nil {
 		return nil, err
 	}
-	return t.prepareIndexer(ctx, d.Values, patients)
+	values, err := t.withOwn(r.Type, d)
+	if err != nil {
+		return nil, err
+	}
+	return t.prepareIndexer(ctx, values, patients)
 }
 
 // lockPatients makes sure every patient in ids exists, and keeps them from being

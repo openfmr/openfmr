@@ -28,6 +28,7 @@ type Store struct {
 	changed chan struct{}
 
 	definitions *definitionCache
+	own         *ownCache
 }
 
 // Tenant is a tenant that exists. Its number is private to this package,
@@ -38,6 +39,7 @@ type Tenant struct {
 	Zone *time.Location // for dates that have no time zone
 
 	RefuseProfileErrors bool // do not save a record that breaks a profile it names
+	ownSearch           bool // it has search parameters from packages
 }
 
 // Open connects as the server role and refuses to continue if that role is unsafe
@@ -60,7 +62,7 @@ func Open(ctx context.Context, url string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}, definitions: &definitionCache{}, changed: make(chan struct{}, 1)}
+	s := &Store{pool: pool, codecs: &codecs{byID: map[int]*codec{}}, definitions: &definitionCache{}, own: &ownCache{}, changed: make(chan struct{}, 1)}
 	if err := s.check(ctx); err != nil {
 		pool.Close()
 		return nil, err
@@ -121,8 +123,8 @@ func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, 
 	var i Issuer
 	var zone string
 	err := s.pool.QueryRow(ctx, `
-		SELECT t.tenant_id, t.timezone, t.refuse_profile_errors, i.audience, i.patient_claim, i.team_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
-		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &t.RefuseProfileErrors, &i.Audience, &i.PatientClaim, &i.TeamClaim, &i.AllPatients)
+		SELECT t.tenant_id, t.timezone, t.refuse_profile_errors, t.own_search, i.audience, i.patient_claim, i.team_claim, i.all_patients FROM tenant t JOIN tenant_issuer i USING (tenant_id)
+		WHERE t.slug = $1 AND i.issuer = $2 AND t.status = 'active'`, slug, issuer).Scan(&t.id, &zone, &t.RefuseProfileErrors, &t.ownSearch, &i.Audience, &i.PatientClaim, &i.TeamClaim, &i.AllPatients)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Tenant{}, Issuer{}, ErrNotFound
 	} else if err != nil {
@@ -143,6 +145,8 @@ type Tx struct {
 	params *searchParams
 
 	definitions *definitionCache
+	own         *ownParams // from packages; nil if there are none
+	ownCache    *ownCache
 	notify      bool // a webhook must be told about a change
 }
 
@@ -154,7 +158,7 @@ func (s *Store) InTenant(ctx context.Context, t Tenant, c Caller, fn func(*Tx) e
 	}
 	var x *Tx
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		x = &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params, definitions: s.definitions}
+		x = &Tx{tx: tx, tenant: t.id, codecs: s.codecs, params: s.params, definitions: s.definitions, ownCache: s.own}
 		if err := x.findAccess(ctx, c); err != nil {
 			return err
 		}

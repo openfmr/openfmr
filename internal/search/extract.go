@@ -73,8 +73,17 @@ const maxIndexed = 1000
 // tenant, and zone is used for dates that have no time zone.
 func Extract(resourceType string, o fhir.Object, base string, zone *time.Location) (*Values, []fhir.Issue) {
 	x := &extractor{base: base, zone: zone, values: &Values{}}
+	if issues := x.read(resourceType, o, Params(resourceType)); issues != nil {
+		return nil, issues
+	}
+	x.ties(resourceType, o)
+	return x.values.unique(), x.issues
+}
+
+// read finds the values of some parameters. What it returns means that nothing could be read.
+func (x *extractor) read(resourceType string, o fhir.Object, params []*Param) []fhir.Issue {
 	v := x.values
-	for _, p := range Params(resourceType) {
+	for _, p := range params {
 		if p.Expands != nil || p.Kind == Composite {
 			continue
 		}
@@ -86,7 +95,7 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 		for i, o := range elements(o, p.Element) {
 			items, err := p.expression.Find(resourceType, o)
 			if err != nil {
-				return nil, []fhir.Issue{{Path: resourceType, Message: err.Error()}}
+				return []fhir.Issue{{Path: resourceType, Message: "the search parameter " + p.Code + ": " + err.Error()}}
 			}
 			if p.Element != "" {
 				x.part = i + 1
@@ -100,20 +109,23 @@ func Extract(resourceType string, o fhir.Object, base string, zone *time.Locatio
 		if slices.Contains(compartment[resourceType], p) {
 			for _, it := range found {
 				ref, _ := it.Value.(fhir.Object)
-				if r, ok := parseReference(str(ref["reference"]), base); ok && r.Type == "Patient" {
+				if r, ok := parseReference(str(ref["reference"]), x.base); ok && r.Type == "Patient" {
 					v.Compartment = append(v.Compartment, r.ID)
 				}
 			}
 		}
 	}
-	x.ties(resourceType, o)
+	return nil
+}
+
+func (v *Values) unique() *Values {
 	v.Compartment = unique(v.Compartment)
 	v.Tokens = unique(v.Tokens)
 	v.Codes = unique(v.Codes)
 	v.Strings = unique(v.Strings)
 	v.References = unique(v.References)
 	v.URIs = unique(v.URIs)
-	return v, x.issues
+	return v
 }
 
 // elements returns the resource once for each item in a list, with only that item in the list.
@@ -217,6 +229,9 @@ func (x *extractor) token(p *Param, t fhir.Item) {
 	case "ContactPoint":
 		add("", str(o["value"]))
 	default:
+		if o != nil {
+			return // a package can name any element, also one without a code
+		}
 		add(t.System, fmt.Sprint(t.Value)) // a code or a boolean
 	}
 }

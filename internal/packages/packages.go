@@ -68,9 +68,9 @@ type File struct {
 	path         string
 }
 
-// Definition is one profile, extension or other structure, value set or code system.
+// Definition is one profile, extension or other structure, value set, code system or search parameter.
 type Definition struct {
-	Kind    string // StructureDefinition, ValueSet or CodeSystem
+	Kind    string // StructureDefinition, ValueSet, CodeSystem or SearchParameter
 	URL     string
 	Version string
 	Type    string // for a StructureDefinition, what it describes, such as Patient
@@ -79,7 +79,7 @@ type Definition struct {
 	Name    string // the file it was in
 }
 
-var kinds = []string{"StructureDefinition", "ValueSet", "CodeSystem"}
+var kinds = []string{"StructureDefinition", "ValueSet", "CodeSystem", "SearchParameter"}
 
 // Open reads what a package says about itself. It refuses packages for other versions of FHIR.
 func Open(filePath string) (*File, error) {
@@ -172,7 +172,7 @@ func (f *File) Definitions() iter.Seq2[Definition, error] {
 	}
 }
 
-// definition returns nil for files of other kinds, such as examples and search parameters.
+// definition returns nil for files of other kinds, such as examples.
 func definition(file packed) *Definition {
 	var r struct {
 		ResourceType, URL, Version string

@@ -102,9 +102,9 @@ func TestDefinitions(t *testing.T) {
 		entry{"package/broken.json", `{`},
 		entry{"package/nameless.json", `{"resourceType":"ValueSet"}`},
 		entry{"package/untyped.json", `{"resourceType":"StructureDefinition","url":"http://x/u"}`},
+		entry{"package/s.json", `{"resourceType":"SearchParameter","url":"http://x/s","type":"token"}`},
 		// None of these are definitions.
 		entry{"package/.index.json", `{"files":[]}`},
-		entry{"package/s.json", `{"resourceType":"SearchParameter","url":"http://x/s","type":"token"}`},
 		entry{"package/example/e.json", profile},
 		entry{"package/../../e.json", profile},
 		entry{"package/p.xml", `<x/>`},
@@ -123,6 +123,7 @@ func TestDefinitions(t *testing.T) {
 		"||||broken.json|is not valid JSON",
 		"||||nameless.json|has no url, so nothing can refer to it",
 		"||||untyped.json|does not say which type it describes",
+		"SearchParameter|http://x/s|||s.json|",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))

@@ -8,7 +8,6 @@ import (
 
 	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/fhir"
-	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/store"
 )
 
@@ -38,7 +37,7 @@ func readForm(r *request) (url.Values, error) {
 }
 
 func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
-	q, err := search.Parse(r.action.typ, r.form, r.base, r.principal.Tenant.Zone, time.Now())
+	q, err := tx.SearchSet().Parse(r.action.typ, r.form, r.base, r.principal.Tenant.Zone, time.Now())
 	if err != nil {
 		return nil, err
 	}

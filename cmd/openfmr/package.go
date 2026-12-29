@@ -26,11 +26,12 @@ Usage:
   openfmr package check -slug clinic -errors allow          save them all the same (normal)
   openfmr package list                                      show every package
   openfmr package list -slug clinic                         show those a tenant uses
+  openfmr package search -slug clinic                       show what a tenant can search by because of them
 
 "add" stops when something that a package depends on is missing. With -allow-missing it goes on,
 and "list" shows what is missing.
 `
-	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "list"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "list", "search"}, args[0]) {
 		fmt.Fprint(out, help)
 		return errUsage
 	}
@@ -64,6 +65,7 @@ and "list" shows what is missing.
 			files = append(files, f)
 		}
 	case args[0] == "list" && n == 0:
+	case args[0] == "search" && n == 0 && slug != "":
 	case args[0] == "check" && n == 0 && slug != "" && (onError == "refuse" || onError == "allow"):
 	case (args[0] == "use" || args[0] == "stop") && n == 1 && slug != "":
 		if id, err = packages.ParseID(flags.Arg(0)); err != nil {
@@ -94,6 +96,10 @@ and "list" shows what is missing.
 		}
 		for _, a := range added {
 			if a.Already {
+				if a.Definitions > 0 {
+					fmt.Fprintf(out, "%s was added before; now also its %d search parameters\n", a.ID, a.Definitions)
+					continue
+				}
 				fmt.Fprintf(out, "%s was added before\n", a.ID)
 				continue
 			}
@@ -112,6 +118,21 @@ and "list" shows what is missing.
 		err = store.StopPackage(ctx, conn, slug, id)
 	case "check":
 		err = store.RefuseProfileErrors(ctx, conn, slug, onError == "refuse")
+	case "search":
+		list, err := store.ListOwnSearch(ctx, conn, slug)
+		if err != nil {
+			return err
+		}
+		if len(list) == 0 {
+			fmt.Fprintln(out, "nothing besides what FHIR defines")
+		}
+		for _, p := range list {
+			fmt.Fprintf(out, "%s?%s (%s): %s\n", p.Type, p.Code, p.Kind, p.Status)
+			if p.Problem != "" {
+				fmt.Fprintf(out, "  %s\n", p.Problem)
+			}
+		}
+		return nil
 	case "list":
 		list, err := store.ListPackages(ctx, conn, slug)
 		if err != nil {

@@ -308,7 +308,7 @@ type importLine struct {
 func (r *request) importLine(number int, text []byte) *importLine {
 	hr := (&http.Request{Method: "PUT", URL: &url.URL{}, Header: http.Header{"Content-Type": {"application/fhir+json"}},
 		RemoteAddr: r.RemoteAddr, Body: io.NopCloser(bytes.NewReader(text))}).WithContext(r.Context())
-	q := &request{Request: hr, id: r.id, base: r.base, principal: r.principal, action: action{name: "import"}}
+	q := &request{Request: hr, id: r.id, base: r.base, principal: r.principal, searchSet: r.searchSet, action: action{name: "import"}}
 	return &importLine{number, q, q.readImport()}
 }
 

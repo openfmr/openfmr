@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -67,6 +68,7 @@ type request struct {
 	id        string // for matching responses, logs and audit records
 	base      string // FHIR address of the tenant
 	principal auth.Principal
+	searchSet func() (*search.Set, error) // what the tenant can search by, read at most once
 	action    action
 	document  store.Document // the checked body of a create or update
 	form      url.Values     // the parameters of a search
@@ -103,6 +105,7 @@ type response struct {
 
 func (s *Server) serveFHIR(w http.ResponseWriter, hr *http.Request) {
 	r := &request{Request: hr, id: rand.Text(), base: s.publicURL + "/" + hr.PathValue("tenant") + "/fhir"}
+	r.searchSet = sync.OnceValues(func() (*search.Set, error) { return s.store.SearchSet(r.Context(), r.principal.Tenant) })
 	h := w.Header()
 	h.Set("X-Request-Id", r.id)
 	h.Set("Cache-Control", "no-store")
@@ -290,6 +293,10 @@ func (s *Server) explain(r *request, err error) *problem {
 		return &problem{http.StatusConflict, "conflict", "your access changed since this export was started; start a new one", nil}
 	case errors.Is(err, store.ErrMissingReference):
 		return &problem{http.StatusUnprocessableEntity, "not-found", "it refers to a Patient that does not exist here", nil}
+	}
+	var unreadable *store.InvalidError
+	if errors.As(err, &unreadable) {
+		return &problem{http.StatusUnprocessableEntity, "invalid", "a search parameter from a package can't use a value in this record", unreadable.Issues}
 	}
 	var query *search.Error
 	if errors.As(err, &query) {

@@ -641,6 +641,9 @@ func (r *restorer) finish() error {
 		return err
 	}
 	t := &Tx{tx: r.tx, tenant: r.tenant, params: params, access: access{all: true}}
+	if t.own, err = loadOwn(r.ctx, r.tx, r.tenant); err != nil {
+		return err
+	}
 	rows, err := r.tx.Query(r.ctx, `SELECT DISTINCT res_type FROM resource WHERE tenant_id = $1`, r.tenant)
 	if err != nil {
 		return err
@@ -658,6 +661,9 @@ func (r *restorer) finish() error {
 			}
 			more = n > 0
 		}
+	}
+	if _, err := r.tx.Exec(r.ctx, `UPDATE tenant_search_param SET status = 'ready' WHERE tenant_id = $1 AND status = 'new'`, r.tenant); err != nil {
+		return err
 	}
 	return commandAudit(r.ctx, r.tx, r.tenant, "tenant-restore", "")
 }

@@ -67,7 +67,11 @@ func (r *request) newCondition(typ string, form url.Values) (*condition, error) 
 			return nil, badRequest("not-supported", name+" can't be used to choose the record to change")
 		}
 	}
-	q, err := search.Parse(typ, form, r.base, r.principal.Tenant.Zone, time.Now())
+	set, err := r.searchSet()
+	if err != nil {
+		return nil, err
+	}
+	q, err := set.Parse(typ, form, r.base, r.principal.Tenant.Zone, time.Now())
 	if err != nil {
 		return nil, err
 	}

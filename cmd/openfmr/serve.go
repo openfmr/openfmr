@@ -63,7 +63,9 @@ func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL st
 	stop, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})
 	go func() { notify.Run(stop, db, log); close(sent) }()
-	defer func() { cancel(); <-sent }() // before the database is closed
+	indexed := make(chan struct{})
+	go func() { db.KeepSearchReady(stop, publicURL, log); close(indexed) }()
+	defer func() { cancel(); <-sent; <-indexed }() // before the database is closed
 	log.Info("starting", "public_url", publicURL)
 	return listen(ctx, listener, mux, log)
 }

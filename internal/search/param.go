@@ -47,6 +47,11 @@ type Param struct {
 	Expands  []string // this parameter means any of these others, and stores nothing itself
 	Targets  []string // the resource types a reference may point to; empty means any
 
+	// ID is set for a parameter from a package, which only some tenants have. NotReady means that
+	// older records are not indexed by it yet, so a search would miss them.
+	ID       int
+	NotReady bool
+
 	// Links says that a reference names a record by its type and id, so that it can be
 	// followed. The others give the web address of a definition, such as a questionnaire.
 	Links bool

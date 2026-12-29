@@ -1140,6 +1140,65 @@
         }
       }
     },
+    "/admin/v1/tenants/{tenant}/search-parameters": {
+      "get": {
+        "operationId": "listSearchParameters",
+        "summary": "List what the organisation can search by because of its packages, besides what FHIR defines",
+        "security": [
+          {
+            "token": [
+              "openfmr.view"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "searchParameters": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchParameter"
+                      }
+                    }
+                  },
+                  "required": [
+                    "searchParameters"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/admin/v1/packages": {
       "get": {
         "operationId": "listPackages",
@@ -1654,6 +1713,49 @@
           "version",
           "definitions",
           "missing"
+        ]
+      },
+      "SearchParameter": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "The type of record, such as Patient"
+          },
+          "code": {
+            "type": "string",
+            "description": "The name to use in a search"
+          },
+          "kind": {
+            "type": "string",
+            "description": "What it holds, such as token or date"
+          },
+          "url": {
+            "type": "string",
+            "description": "Which definition in the package it is"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "preparing",
+              "ready",
+              "unsupported",
+              "failed"
+            ],
+            "description": "It can be used when it is ready. new and preparing become ready by themselves"
+          },
+          "problem": {
+            "type": "string",
+            "description": "Why it is unsupported or has failed"
+          }
+        },
+        "required": [
+          "type",
+          "code",
+          "kind",
+          "url",
+          "status"
         ]
       },
       "Webhook": {

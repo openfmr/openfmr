@@ -36,7 +36,24 @@ type Query struct {
 	After     *Cursor
 	Includes  []Include
 
+	// Own are the parameters from packages that it uses.
+	Own []*Param
+
 	form url.Values
+	set  *Set
+}
+
+// find returns nil for a parameter that does not exist.
+func (q *Query) find(typ, code string) (*Param, error) {
+	p := q.set.Find(typ, code)
+	if p != nil && p.NotReady {
+		// Not "unsupported", because a link to several types would then leave this one out.
+		return nil, bad(code, "is new here, and older records are still being prepared for it; try again later")
+	}
+	if p != nil && p.ID != 0 {
+		q.Own = append(q.Own, p)
+	}
+	return p, nil
 }
 
 // Include asks for linked resources to be added to the results.
@@ -146,7 +163,12 @@ func unsupported(param, message string) error { return &Error{param, message, tr
 // Anything it does not know is an error. FHIR lets a server ignore unknown parameters,
 // but that would return more records than were asked for, which is dangerous in health care.
 func Parse(resourceType string, form url.Values, base string, zone *time.Location, now time.Time) (*Query, error) {
-	q := &Query{Type: resourceType, ByDate: DateParam(resourceType) != nil, Count: defaultCount, form: form}
+	return (*Set)(nil).Parse(resourceType, form, base, zone, now)
+}
+
+// Parse is like the function of the same name, and also knows the tenant's own parameters.
+func (s *Set) Parse(resourceType string, form url.Values, base string, zone *time.Location, now time.Time) (*Query, error) {
+	q := &Query{set: s, Type: resourceType, ByDate: DateParam(resourceType) != nil, Count: defaultCount, form: form}
 
 	names := make([]string, 0, len(form))
 	for name := range form {
@@ -162,7 +184,7 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 			continue
 		}
 		for _, value := range values {
-			c, err := parser{base, zone, now}.condition(resourceType, name, value, 0)
+			c, err := parser{base, zone, now, q}.condition(resourceType, name, value, 0)
 			if err != nil {
 				var e *Error
 				if errors.As(err, &e) {
@@ -277,7 +299,11 @@ func (q *Query) include(name, value string) (Include, error) {
 	if len(parts) < 2 || len(parts) > 3 {
 		return Include{}, bad(name, "must be a resource type and a parameter, such as Observation:patient")
 	}
-	i := Include{Param: Find(parts[0], parts[1]), Back: name == "_revinclude"}
+	p, err := q.find(parts[0], parts[1])
+	if err != nil {
+		return Include{}, err
+	}
+	i := Include{Param: p, Back: name == "_revinclude"}
 	if i.Param == nil || i.Param.Kind != Reference {
 		return i, unsupported(name, "there is no such link on this server; see /metadata")
 	}
@@ -310,6 +336,7 @@ type parser struct {
 	base string
 	zone *time.Location
 	now  time.Time
+	q    *Query
 }
 
 // condition understands one parameter and its text. links is the number of links followed already.
@@ -329,16 +356,18 @@ func (ps parser) condition(resourceType, name, text string, links int) (Clause, 
 	}
 	c := Clause{Link: &Link{From: resourceType, Back: back}}
 	var types []string
+	var err error
 	if back {
 		parts := strings.SplitN(rest, ":", 3)
 		if len(parts) != 3 {
 			return c, bad(name, "must be like _has:Observation:patient:code")
 		}
-		c.Param, next = Find(parts[0], parts[1]), parts[2]
+		c.Param, err = ps.q.find(parts[0], parts[1])
+		next = parts[2]
 		types = parts[:1]
 	} else {
 		code, target, _ := strings.Cut(first, ":")
-		c.Param = Find(resourceType, code)
+		c.Param, err = ps.q.find(resourceType, code)
 		if target != "" {
 			types = []string{target}
 		} else if c.Param != nil {
@@ -346,6 +375,8 @@ func (ps parser) condition(resourceType, name, text string, links int) (Clause, 
 		}
 	}
 	switch {
+	case err != nil:
+		return c, err
 	case c.Param == nil || c.Param.Kind != Reference:
 		return c, unsupported(name, "there is no such link on this server; see /metadata")
 	case !c.Param.Links:
@@ -390,7 +421,10 @@ func (ps parser) clause(resourceType, name, text string) (Clause, error) {
 	case "_lastUpdated":
 		p = lastUpdatedParam
 	default:
-		p = Find(resourceType, code)
+		var err error
+		if p, err = ps.q.find(resourceType, code); err != nil {
+			return Clause{}, err
+		}
 	}
 	if p == nil {
 		return Clause{}, unsupported(name, "is not a search parameter of "+resourceType+" on this server; see /metadata")

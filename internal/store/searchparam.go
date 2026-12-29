@@ -71,6 +71,16 @@ func savedParams(ctx context.Context, q querier) (map[string]savedParam, error) 
 //
 // publicURL is the address clients use. It is needed only when there are resources to index.
 func PrepareSearch(ctx context.Context, conn *pgx.Conn, publicURL string, report func(string)) error {
+	// This version may be able to use more, or less, of what packages have.
+	err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := lockPackages(ctx, tx); err != nil {
+			return err
+		}
+		return refreshAllTenants(ctx, tx)
+	})
+	if err != nil {
+		return err
+	}
 	saved, err := savedParams(ctx, conn)
 	if err != nil {
 		return err
@@ -111,8 +121,10 @@ func PrepareSearch(ctx context.Context, conn *pgx.Conn, publicURL string, report
 			report(fmt.Sprintf("indexed %d %s records for search", n, typ))
 		}
 	}
-	_, err = conn.Exec(ctx, `UPDATE search_param SET status = 'active' WHERE status = 'building'`)
-	return err
+	if _, err = conn.Exec(ctx, `UPDATE search_param SET status = 'active' WHERE status = 'building'`); err != nil {
+		return err
+	}
+	return nil
 }
 
 // reindex works in small transactions, so it can be stopped and run again.
@@ -149,6 +161,10 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 					return err
 				}
 				t := &Tx{tx: tx, tenant: tn.ID, params: params, access: access{all: true}}
+				var err error
+				if t.own, err = loadOwn(ctx, tx, tn.ID); err != nil {
+					return err
+				}
 				n, err := t.reindexSome(ctx, resourceType, base, zone, &last, false)
 				total, more = total+n, n > 0
 				return err
@@ -185,7 +201,7 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 		return 0, errors.New("existing records must be indexed again, which needs the server's address: set OPENFMR_PUBLIC_URL")
 	}
 	// Everything is asked for and saved together, because a trip to the database for every record is slow.
-	values := make([]*search.Values, len(list))
+	values, objects := make([]*search.Values, len(list)), make([]fhir.Object, len(list))
 	var ids []string
 	for i, r := range list {
 		*last = r.RID
@@ -197,7 +213,14 @@ func (t *Tx) reindexSome(ctx context.Context, resourceType, base string, zone *t
 		if len(issues) > 0 {
 			return 0, fmt.Errorf("%s/%s: %s", resourceType, r.ID, issues[0].Message)
 		}
-		values[i], ids = v, append(append(ids, v.Compartment...), v.Patient)
+		values[i], objects[i], ids = v, o, append(append(ids, v.Compartment...), v.Patient)
+	}
+	own, err := t.ownValues(ctx, t.SearchSet().Own(resourceType), resourceType, base, zone, objects)
+	if err != nil {
+		return 0, err
+	}
+	for i := range values {
+		values[i] = values[i].Add(own[i])
 	}
 	slices.Sort(ids)
 	patients, err := t.patientRows(ctx, slices.Compact(ids))

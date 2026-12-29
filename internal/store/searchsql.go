@@ -453,11 +453,11 @@ func (b *builder) exists(p *search.Param, alias, condition string) string {
 
 func (b *builder) param(p *search.Param) string {
 	if len(p.Expands) == 0 {
-		return "i.param_id = " + b.arg(b.tx.params.id(p.Type, p.Code))
+		return "i.param_id = " + b.arg(b.tx.paramID(p.Type, p.Code))
 	}
 	var ids []int
 	for _, code := range p.Expands {
-		ids = append(ids, b.tx.params.id(p.Type, code))
+		ids = append(ids, b.tx.paramID(p.Type, code))
 	}
 	return "i.param_id = ANY(" + b.arg(ids) + ")"
 }

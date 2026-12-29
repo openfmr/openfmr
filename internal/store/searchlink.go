@@ -78,7 +78,7 @@ func (b *builder) find(ctx context.Context, c *search.Clause, to *search.Linked)
 	}
 	rows, err = b.tx.tx.Query(ctx, `SELECT DISTINCT r.rid FROM idx_reference i JOIN resource r ON r.tenant_id = $1 AND r.res_type = $2 AND r.id = i.target_id
 		WHERE i.tenant_id = $1 AND i.rid = ANY($3) AND i.param_id = $4 AND i.target_type = $2`,
-		b.tx.tenant, c.Link.From, m.rids, b.tx.params.id(c.Param.Type, c.Param.Code))
+		b.tx.tenant, c.Link.From, m.rids, b.tx.paramID(c.Param.Type, c.Param.Code))
 	if err != nil {
 		return m, err
 	}
