@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -149,13 +148,6 @@ func ExportTenant(ctx context.Context, conn *pgx.Conn, slug, publicURL string, o
 		return commandAudit(ctx, tx, tenant, "tenant-export", "")
 	})
 	return n, err
-}
-
-func commandAudit(ctx context.Context, tx pgx.Tx, tenant int, action, query string) error {
-	t := &Tx{tx: tx, tenant: tenant}
-	return t.Audit(ctx, AuditEntry{
-		RequestID: rand.Text(), Issuer: "openfmr", Subject: "command line", Action: action, Outcome: "success", Query: query,
-	})
 }
 
 type exporter struct {

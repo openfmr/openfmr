@@ -53,6 +53,7 @@ var groups = []struct {
 	}},
 	{"Run it", []*page{
 		{Name: "server", About: "Install, update and look after OpenFMR."},
+		{Name: "manage", About: "Add organisations, connect logins and choose who sees what, from a program."},
 		{Name: "backup", About: "Back up everything, move or restore one organisation, and choose how long to keep the audit."},
 		{Name: "packages", About: "Load the profiles and code lists of your country."},
 		{Name: "scope", About: "What works, what we are building, and what we leave to others."},

@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
 	"iter"
 	"slices"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/openfmr/openfmr/internal/database"
 	"github.com/openfmr/openfmr/internal/packages"
 )
 
@@ -217,7 +217,7 @@ func UsePackage(ctx context.Context, conn *pgx.Conn, slug string, id packages.ID
 			SELECT $1, package_id, true FROM package WHERE name = $2 AND version = $3
 			ON CONFLICT (tenant_id, package_id) DO UPDATE SET chosen = true`, tenant, id.Name, id.Version)
 		if err == nil && tag.RowsAffected() == 0 {
-			return fmt.Errorf("there is no package %s; add it with \"openfmr package add\"", id)
+			return &database.Refusal{Message: fmt.Sprintf("there is no package %s; add it with \"openfmr package add\"", id), Missing: true}
 		}
 		return err
 	})
@@ -230,7 +230,7 @@ func StopPackage(ctx context.Context, conn *pgx.Conn, slug string, id packages.I
 		tag, err := tx.Exec(ctx, `UPDATE tenant_package t SET chosen = false FROM package p
 			WHERE t.tenant_id = $1 AND t.chosen AND p.package_id = t.package_id AND p.name = $2 AND p.version = $3`, tenant, id.Name, id.Version)
 		if err == nil && tag.RowsAffected() == 0 {
-			return fmt.Errorf("this tenant did not choose the package %s", id)
+			return &database.Refusal{Message: fmt.Sprintf("this tenant did not choose the package %s", id), Missing: true}
 		}
 		return err
 	})
@@ -242,11 +242,7 @@ func RefuseProfileErrors(ctx context.Context, conn *pgx.Conn, slug string, refus
 		if _, err := tx.Exec(ctx, `UPDATE tenant SET refuse_profile_errors = $2 WHERE tenant_id = $1`, tenant, refuse); err != nil {
 			return err
 		}
-		t := &Tx{tx: tx, tenant: tenant}
-		return t.Audit(ctx, AuditEntry{
-			RequestID: rand.Text(), Issuer: "openfmr", Subject: "command line", Action: "package-check", Outcome: "success",
-			Query: fmt.Sprint("refuse=", refuse),
-		})
+		return commandAudit(ctx, tx, tenant, "package-check", fmt.Sprint("refuse=", refuse))
 	})
 }
 
@@ -262,11 +258,7 @@ func changePackages(ctx context.Context, conn *pgx.Conn, slug, action string, id
 		if err != nil {
 			return err
 		}
-		t := &Tx{tx: tx, tenant: tenant}
-		return t.Audit(ctx, AuditEntry{
-			RequestID: rand.Text(), Issuer: "openfmr", Subject: "command line", Action: action, Outcome: "success",
-			Query: "package=" + id.String(),
-		})
+		return commandAudit(ctx, tx, tenant, action, "package="+id.String())
 	})
 }
 

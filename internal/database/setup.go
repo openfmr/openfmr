@@ -107,6 +107,12 @@ func parseURL(url, wantUser string) (*pgx.ConnConfig, error) {
 	return c, nil
 }
 
+// CheckOwner refuses a database URL for any role but the owner.
+func CheckOwner(ownerURL string) error {
+	_, err := parseURL(ownerURL, OwnerRole)
+	return err
+}
+
 // ConnectOwner opens a connection for management commands.
 func ConnectOwner(ctx context.Context, ownerURL string) (*pgx.Conn, error) {
 	c, err := parseURL(ownerURL, OwnerRole)

@@ -18,6 +18,12 @@ const (
 	// Listen is the address the server listens on. The default is only reachable from this computer.
 	Listen        = "OPENFMR_LISTEN"
 	DefaultListen = "127.0.0.1:8080"
+
+	// The same for the management API, and the login server whose tokens it accepts.
+	AdminListen        = "OPENFMR_ADMIN_LISTEN"
+	DefaultAdminListen = "127.0.0.1:8081"
+	AdminIssuer        = "OPENFMR_ADMIN_ISSUER"
+	AdminAudience      = "OPENFMR_ADMIN_AUDIENCE"
 )
 
 // Require returns a setting, or an error that names it when it is missing.
