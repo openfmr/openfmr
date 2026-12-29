@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OpenFMR: open-source FHIR server</title>
-<meta name="description" content="OpenFMR is an open-source FHIR R4 server: one program and PostgreSQL, for any country and any programming language. In early development.">
+<meta name="description" content="OpenFMR is an open-source FHIR R4 server: one program and PostgreSQL, for any country and any programming language.">
 <link rel="canonical" href="https://openfmr.org/">
 <meta property="og:title" content="OpenFMR: open-source FHIR server">
-<meta property="og:description" content="One program and PostgreSQL, for any country and any programming language. In early development.">
+<meta property="og:description" content="One program and PostgreSQL, for any country and any programming language.">
 <meta property="og:url" content="https://openfmr.org/">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://openfmr.org/share.png">
@@ -30,7 +30,7 @@
 <h1>A health record server that anyone can run</h1>
 <p>OpenFMR stores and finds health records in FHIR R4, the open standard. It is one program and a PostgreSQL database, for any country and any programming language.</p>
 <div class="actions"><a class="main" href="#try">Try it on your computer</a><a class="other" href="https://github.com/openfmr/openfmr">See the code</a></div>
-<p class="early">Early development. Do not use it with real patient data yet.</p>
+<p class="early">No outside security review and no large load test has been done yet. <a href="/guide/scope/">What is ready</a></p>
 </div>
 <svg viewBox="0 0 600 580" role="img" aria-label="Eight kinds of health record, such as Encounter and Observation, each linked to one Patient">
 <g stroke="#2a8f86" stroke-width="2.5"><path d="M450 140L300 78"/><path d="M512 290L300 78"/><path d="M450 440L300 78"/><path d="M450 440L512 290"/><path d="M88 290L300 78"/><path d="M150 140L300 78"/><path d="M150 140L450 140"/><path d="M300 502L300 78"/><path d="M88 290L512 290"/></g>
@@ -114,8 +114,8 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 
 <section class="band not">
 <div>
-<h2>Not for real patients yet</h2>
-<p>An engine for real patients also needs what is in this list. We are building it, in this order. After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0.</p>
+<h2>What is still missing</h2>
+<p>Check whether you can do without this before you use OpenFMR with real patients. We build it next. After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0.</p>
 <p><a href="/guide/scope/">What is ready, and what to do until then</a></p>
 </div>
 <ol>

@@ -2,7 +2,7 @@
 
 This is for the person who installs and looks after OpenFMR.
 
-> **Not for real patients yet.** Load tests and an outside security review are still missing. See [what is ready](scope.md).
+> **Before real patients:** No outside security review and no large load test has been done yet. Have your installation tested first, and see [what is ready](scope.md).
 
 ## What you need
 

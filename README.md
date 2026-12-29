@@ -2,7 +2,7 @@
 
 An open-source FHIR R4 server, secure by default. One Go program and PostgreSQL, for any country and any programming language.
 
-> **Early development. Do not use it with real patient data.**
+> **Before you use it with real patient data:** No outside security review and no large load test has been done yet. [What is ready and what is not](docs/guide/scope.md).
 
 ## Try it
 

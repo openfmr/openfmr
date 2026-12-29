@@ -8,13 +8,13 @@ Saving, changing and deleting records with every version kept; [several changes 
 
 ## Needed, and being built
 
-An engine for real patients is not complete without these. We build this next:
+Check whether you can do without this before you use OpenFMR with real patients. We build it next:
 
 | | What it brings | Until then |
 |---|---|---|
 | 1 | **Access by care team or department** | A [list of patients](access.md) for each user |
 
-After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0. **Until then, don't use it with real patients.**
+After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0. **Until then, whoever runs OpenFMR with real patients must judge the risk**, and should have the installation tested by somebody independent first.
 
 ## Left out on purpose
 
