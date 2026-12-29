@@ -41,8 +41,7 @@ func runServe(ctx context.Context, _ []string, _ io.Writer) error {
 	return serve(ctx, listener, databaseURL, publicURL, http.NewServeMux())
 }
 
-// serve answers requests until ctx is cancelled, then lets running requests finish.
-// It closes the listener.
+// serve runs the FHIR server until ctx is cancelled. It closes the listener.
 func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL string, mux *http.ServeMux) error {
 	defer listener.Close()
 	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -53,6 +52,12 @@ func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL st
 	defer db.Close()
 	server.New(db, auth.New(db), log, publicURL, version()).Register(mux)
 
+	log.Info("starting", "public_url", publicURL)
+	return listen(ctx, listener, mux, log)
+}
+
+// listen answers requests until ctx is cancelled, then lets running requests finish.
+func listen(ctx context.Context, listener net.Listener, mux *http.ServeMux, log *slog.Logger) error {
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
@@ -70,7 +75,7 @@ func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL st
 		defer cancel()
 		stopped <- srv.Shutdown(wait)
 	}()
-	log.Info("listening", "address", listener.Addr().String(), "public_url", publicURL)
+	log.Info("listening", "address", listener.Addr().String())
 	if err := srv.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

@@ -33,6 +33,7 @@ openfmr access show   -slug clinic -issuer https://login.example.org -user 42
 - `set` replaces the whole list. `-patients ""` leaves the user with no patients, which blocks them.
 - `set ... -all-patients` lets this user reach everybody.
 - Changes count from the next request, and each one is saved in the audit.
+- A program can do the same over [the management API](manage.md).
 - These commands need the owner's database address, like `openfmr tenant`.
 
 If **all** staff may see all patients, say so once for the login server, and list only the exceptions:

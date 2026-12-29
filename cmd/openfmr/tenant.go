@@ -9,11 +9,13 @@ import (
 
 	"github.com/openfmr/openfmr/internal/config"
 	"github.com/openfmr/openfmr/internal/database"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 func runTenant(ctx context.Context, args []string, out io.Writer) error {
 	const help = `Usage:
   openfmr tenant create -slug clinic -name "City Clinic"
+  openfmr tenant create -slug clinic -name "City Clinic" -timezone Asia/Kathmandu
   openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
   openfmr tenant export     -slug clinic -file clinic.export     save everything about a tenant in a new file
   openfmr tenant restore    -file clinic.export [-slug clinic2]  make a new tenant from such a file
@@ -33,9 +35,10 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
 	flags := flag.NewFlagSet("tenant "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
 	slug := flags.String("slug", "", "short name used in the web address")
-	var name, issuer, audience, users, claim string
+	var name, zone, issuer, audience, users, claim string
 	if args[0] == "create" {
 		flags.StringVar(&name, "name", "", "full name")
+		flags.StringVar(&zone, "timezone", "UTC", "for dates without a time zone, such as Asia/Kathmandu; it can't be changed later")
 	} else {
 		flags.StringVar(&issuer, "issuer", "", "address of the OpenID Connect login server")
 		flags.StringVar(&audience, "audience", "", "audience its tokens must name")
@@ -62,12 +65,9 @@ Options of add-issuer. Adding the same issuer again changes only what you name:
 	}
 	defer conn.Close(context.WithoutCancel(ctx))
 	if args[0] == "create" {
-		err = database.CreateTenant(ctx, conn, *slug, name)
+		err = store.CreateTenant(ctx, conn, store.TenantInfo{Slug: *slug, Name: name, Timezone: zone})
 	} else {
-		err = database.AddIssuer(ctx, conn, *slug, issuer, audience)
-		if err == nil {
-			err = database.SetIssuerAccess(ctx, conn, *slug, issuer, users, claim)
-		}
+		err = store.SetIssuer(ctx, conn, *slug, store.IssuerInfo{Issuer: issuer, Audience: audience, Users: users, PatientClaim: claim})
 	}
 	if err == nil {
 		fmt.Fprintln(out, "done")

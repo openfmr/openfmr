@@ -14,7 +14,7 @@ func TestCheckIssuer(t *testing.T) {
 		"example.org":                        false,
 		"":                                   false,
 	} {
-		if err := checkIssuer(issuer); (err == nil) != ok {
+		if err := CheckIssuer(issuer); (err == nil) != ok {
 			t.Errorf("%q: error = %v, want ok = %v", issuer, err, ok)
 		}
 	}

@@ -18,10 +18,11 @@ All of them are environment variables.
 | Variable | Used by | Meaning |
 |---|---|---|
 | `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
-| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package`, `audit` | Database address for the role `openfmr_owner` |
+| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package`, `audit`, `admin` | Database address for the role `openfmr_owner` |
 | `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
 | `OPENFMR_PUBLIC_URL` | `serve`, `migrate`, `tenant export`, `tenant restore` | The address that clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
+| `OPENFMR_ADMIN_ISSUER`, `OPENFMR_ADMIN_AUDIENCE`, `OPENFMR_ADMIN_LISTEN` | `admin` | The login and address of the [management API](manage.md) |
 
 You choose the two passwords. Write them into the addresses, and the first `migrate` creates the roles with them:
 
@@ -58,6 +59,7 @@ docker run -d --name openfmr --restart unless-stopped -p 127.0.0.1:8080:8080 \
 
 Clients then use `https://fhir.example.org/clinic/fhir`.
 
+- If dates in your records can come without a time zone, add yours to the first `tenant` command, such as `-timezone Asia/Kathmandu`. It can't be changed later.
 - A **tenant** is an organisation whose data nobody else may see. The departments of one hospital are not tenants.
 - Users of a new login server reach **no patients** until you [say which](access.md). If they may all see every patient, add `-users all` to the third command.
 - Give `serve` only `OPENFMR_DATABASE_URL`, never the address of the owner or superuser. It refuses to start with a role that could get past the protection between tenants.

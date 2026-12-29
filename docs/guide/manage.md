@@ -1,0 +1,88 @@
+# Managing organisations over the web
+
+With this API, a program can add organisations, connect their login servers and choose who sees which patients. It is for administrators, and for programs that make their work easier. Everything can also be done with [commands on the server](server.md).
+
+It is **not part of the FHIR server**. It is a program of its own with its own address and login, because it can change who sees what.
+
+## Try it on the practice server
+
+The [practice server](start.md) has it at the same address. The token needs a special scope:
+
+```sh
+ADMIN=$(curl -s -X POST http://127.0.0.1:8080/dev/token -d scope=openfmr.manage \
+  | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
+
+curl -s http://127.0.0.1:8080/admin/v1/tenants -H "Authorization: Bearer $ADMIN"
+```
+
+**1. Add an organisation.** `slug` becomes part of its FHIR address. Dates without a time zone are understood in `timezone`, which can't be changed later:
+
+```sh
+SLUG=clinic-$RANDOM
+curl -s http://127.0.0.1:8080/admin/v1/tenants -H "Authorization: Bearer $ADMIN" \
+  -d '{"slug":"'$SLUG'","name":"City Clinic","timezone":"Asia/Kathmandu"}'
+```
+
+**2. Connect its login server.** Until you say otherwise, its users reach no patients:
+
+```sh
+curl -s http://127.0.0.1:8080/admin/v1/tenants/$SLUG/issuers -H "Authorization: Bearer $ADMIN" \
+  -d '{"issuer":"http://127.0.0.1:8080/dev","audience":"openfmr"}'
+```
+
+**3. Give a user access.** This one may see everybody. For certain patients only, send `{"patients":["p1","p2"]}`:
+
+```sh
+curl -s -X PUT "http://127.0.0.1:8080/admin/v1/tenants/$SLUG/access/user?issuer=http://127.0.0.1:8080/dev&user=head-nurse" \
+  -H "Authorization: Bearer $ADMIN" -d '{"allPatients":true}'
+```
+
+[Who sees which patients](access.md) explains the rules. They are the same as with the commands.
+
+## All addresses
+
+They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.json](https://github.com/openfmr/openfmr/blob/main/api/admin.openapi.json) describes them for programs.
+
+| Address | Does |
+|---|---|
+| `GET` `POST` `/tenants` | Lists organisations, or adds one |
+| `GET` `PATCH` `/tenants/{slug}` | Shows or changes one: `name`, `suspended`, `refuseProfileErrors`, `auditDays` |
+| `GET` `POST` `/tenants/{slug}/issuers` | Lists login servers; adds or changes one |
+| `GET` `/tenants/{slug}/access` | Lists the users and apps that have an entry |
+| `GET` `PUT` `PATCH` `/tenants/{slug}/access/user?issuer=...&user=...` | Shows one entry, replaces it, or changes it with `{"add":[...]}` or `{"remove":[...]}` |
+| `GET` `/packages`, `/tenants/{slug}/packages` | Lists [packages](packages.md) |
+| `PUT` `DELETE` `/tenants/{slug}/packages/{name@version}` | Uses a package, or stops |
+
+- `"suspended": true` stops an organisation from the next request on. Nothing is deleted, and `false` starts it again.
+- Changes count from the next request.
+- Something that is not possible gives `400`, `404` or `409` with an `error` that says why.
+
+## On a real server
+
+Run it beside the server, with [the owner's database address](server.md#settings) and a login server for administrators:
+
+```sh skip
+export OPENFMR_OWNER_DATABASE_URL='postgres://openfmr_owner:OWNER-PASSWORD@db.example.org/openfmr'
+export OPENFMR_ADMIN_ISSUER='https://login.example.org/admins'
+export OPENFMR_ADMIN_AUDIENCE='openfmr-admin'
+openfmr admin
+```
+
+| Scope | Allows |
+|---|---|
+| `openfmr.view` | Looking at settings and access lists |
+| `openfmr.manage` | Changing them too, in **every** organisation |
+
+**Whoever has `openfmr.manage` can give themselves access to every record.** So:
+
+- Give it to few people, ask them for a second factor, and keep their tokens short.
+- Use an audience that is only for this. Then no token of another app works here, and a login server of an organisation is never accepted.
+- It listens on `127.0.0.1:8081`, or where `OPENFMR_ADMIN_LISTEN` says. Don't open it to the internet, and put HTTPS in front as for the server.
+
+## Who changed what
+
+Every change is saved in the audit of the organisation, with the name of the administrator. So is looking at an access list, because it names patients. Refused requests are in the log of the program.
+
+## Only as a command
+
+[Backup, export and restore](backup.md), adding package files, and deleting old audit records.

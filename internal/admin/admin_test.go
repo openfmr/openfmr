@@ -1,0 +1,312 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/openfmr/openfmr/internal/devlogin"
+	"github.com/openfmr/openfmr/internal/fhir"
+	"github.com/openfmr/openfmr/internal/search"
+	"github.com/openfmr/openfmr/internal/store"
+	"github.com/openfmr/openfmr/internal/testdb"
+)
+
+type world struct {
+	t             *testing.T
+	url, token    string
+	admins, other *devlogin.Issuer
+	pool          *pgxpool.Pool
+	app           *store.Store
+	logs          *bytes.Buffer
+}
+
+func start(t *testing.T) *world {
+	t.Helper()
+	urls := testdb.New(t)
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+	w := &world{t: t, url: srv.URL, logs: &bytes.Buffer{}}
+	for path, to := range map[string]**devlogin.Issuer{"/admins": &w.admins, "/other": &w.other} {
+		i, err := devlogin.New(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := i.Register(mux); err != nil {
+			t.Fatal(err)
+		}
+		*to = i
+	}
+	if err := store.PrepareSearch(t.Context(), testdb.Connect(t, urls.Owner), srv.URL, func(string) {}); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	if w.pool, err = pgxpool.New(t.Context(), urls.Owner); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.pool.Close)
+	if w.app, err = store.Open(t.Context(), urls.App); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(w.app.Close)
+	New(w.pool, Login{srv.URL + "/admins", devlogin.Audience}, slog.New(slog.NewTextHandler(w.logs, nil))).Register(mux)
+	w.token = w.tokenOf(w.admins, Manage)
+	return w
+}
+
+func (w *world) tokenOf(i *devlogin.Issuer, scope string) string {
+	w.t.Helper()
+	s, err := i.Token(map[string]any{"scope": scope, "sub": "boss"})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return s
+}
+
+// do sends a request and checks the status. It returns the answer.
+func (w *world) do(status int, method, path, body string) string {
+	w.t.Helper()
+	r, _ := http.NewRequest(method, w.url+"/admin/v1/"+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+w.token)
+	res, err := http.DefaultClient.Do(r)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != status {
+		w.t.Errorf("%s %s: status %d, want %d: %s", method, path, res.StatusCode, status, b)
+	}
+	return string(b)
+}
+
+func (w *world) has(got string, wanted ...string) {
+	w.t.Helper()
+	for _, want := range wanted {
+		if !strings.Contains(got, want) {
+			w.t.Errorf("no %s in %s", want, got)
+		}
+	}
+}
+
+func TestManageTenant(t *testing.T) {
+	w := start(t)
+	w.has(w.do(200, "GET", "tenants", ""), `{"tenants":[]}`)
+	w.has(w.do(201, "POST", "tenants", `{"slug":"clinic","name":"City Clinic","timezone":"Asia/Kathmandu"}`),
+		`"slug":"clinic"`, `"timezone":"Asia/Kathmandu"`, `"suspended":false`, `"auditDays":0`)
+	w.has(w.do(409, "POST", "tenants", `{"slug":"clinic","name":"Again"}`), "already exists")
+	for _, body := range []string{``, `[]`, `null`, `{}`, `{"slug":"X","name":"x"}`, `{"slug":"ok"}`, `{"slug":"ok","name":"x","timezone":"Mars"}`,
+		`{"slug":"ok","name":"x","timezone":"Local"}`, `{"slug":"ok","name":"x","colour":"red"}`, `{"slug":"ok","name":"a\u0000b"}`} {
+		w.do(400, "POST", "tenants", body)
+	}
+	w.has(w.do(200, "GET", "tenants", ""), `"slug":"clinic"`)
+	w.do(404, "GET", "tenants/nobody", "")
+	w.do(404, "PATCH", "tenants/nobody", `{"name":"x"}`)
+
+	issuer := w.url + "/other"
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr"}`)
+	w.has(w.do(200, "GET", "tenants/clinic/issuers", ""), `"issuer":"`+issuer+`"`, `"users":"listed"`, `"patientClaim":"patient"`)
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr","users":"all"}`)
+	for _, body := range []string{`{"issuer":"http://example.org","audience":"x"}`, `{"issuer":"https://example.org"}`, `{"issuer":"https://example.org","audience":"x","users":"some"}`} {
+		w.do(400, "POST", "tenants/clinic/issuers", body)
+	}
+	w.do(404, "POST", "tenants/nobody/issuers", `{"issuer":"https://example.org","audience":"x"}`)
+	if got := w.do(200, "GET", "tenants/clinic/issuers", ""); strings.Contains(got, "example.org") {
+		t.Errorf("a refused login server was saved: %s", got)
+	}
+
+	// The FHIR server sees a change at once.
+	active := func() bool {
+		_, _, err := w.app.LookupIssuer(t.Context(), "clinic", issuer)
+		return err == nil
+	}
+	if !active() {
+		t.Error("the tenant can't be used")
+	}
+	w.has(w.do(200, "PATCH", "tenants/clinic", `{"suspended":true,"auditDays":30}`), `"suspended":true`, `"auditDays":30`, `"name":"City Clinic"`)
+	if active() {
+		t.Error("a suspended tenant can be used")
+	}
+	w.do(400, "PATCH", "tenants/clinic", `{"suspended":false,"auditDays":-1}`)
+	if active() {
+		t.Error("half of a refused change was made")
+	}
+	w.has(w.do(200, "PATCH", "tenants/clinic", `{"suspended":false,"auditDays":0,"name":"New","refuseProfileErrors":true}`),
+		`"suspended":false`, `"auditDays":0`, `"name":"New"`, `"refuseProfileErrors":true`)
+
+	w.has(w.do(200, "GET", "packages", ""), `{"packages":[]}`)
+	w.has(w.do(200, "GET", "tenants/clinic/packages", ""), `{"packages":[]}`)
+	w.do(404, "PUT", "tenants/clinic/packages/a.b@1.0.0", "")
+	w.do(404, "DELETE", "tenants/clinic/packages/a.b@1.0.0", "")
+	w.do(400, "PUT", "tenants/clinic/packages/x", "")
+
+	w.audited("clinic", "tenant-create:1 issuer-set:2 tenant-change:2")
+}
+
+// audited checks how often each action is in the audit, always with the name of the administrator.
+func (w *world) audited(slug, want string) {
+	w.t.Helper()
+	tx, err := w.pool.Begin(w.t.Context())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(w.t.Context(), `SELECT set_config('app.tenant_id', tenant_id::text, true) FROM tenant WHERE slug = $1`, slug); err != nil {
+		w.t.Fatal(err)
+	}
+	for _, x := range strings.Fields(want) {
+		action, n, _ := strings.Cut(x, ":")
+		var got int
+		err := tx.QueryRow(w.t.Context(), `SELECT count(*) FROM audit_event WHERE action = $1 AND subject = 'boss' AND issuer = $2 AND source_ip IS NOT NULL AND request_id <> ''`,
+			action, w.url+"/admins").Scan(&got)
+		if err != nil || fmt.Sprint(got) != n {
+			w.t.Errorf("%s: %d in the audit (%v), want %s", action, got, err, n)
+		}
+	}
+}
+
+func TestManageAccess(t *testing.T) {
+	w := start(t)
+	issuer := w.url + "/other"
+	w.do(201, "POST", "tenants", `{"slug":"clinic","name":"x"}`)
+	w.do(204, "POST", "tenants/clinic/issuers", `{"issuer":"`+issuer+`","audience":"openfmr"}`)
+	tenant, _, err := w.app.LookupIssuer(t.Context(), "clinic", issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = w.app.InTenant(t.Context(), tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
+		for _, id := range []string{"p1", "p2"} {
+			if _, _, err := tx.Update(t.Context(), "Patient", id, store.Document{Object: fhir.Object{"resourceType": "Patient"}, Values: &search.Values{}}, nil); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := "tenants/clinic/access/user?issuer=" + url.QueryEscape(issuer) + "&user=" + url.QueryEscape("a b&c")
+	w.do(404, "GET", user, "")
+	w.do(404, "PATCH", user, `{"remove":["p1"]}`)
+	w.do(204, "PATCH", user, `{"add":["p1"]}`)
+	w.has(w.do(200, "GET", user, ""), `{"allPatients":false,"patients":["p1"]}`)
+	for _, body := range []string{`{}`, `{"allPatients":false}`, `{"allPatients":true,"patients":["p1"]}`, `{"patients":["p1","nobody"]}`} {
+		w.do(400, "PUT", user, body)
+	}
+	for _, body := range []string{`{}`, `{"add":[]}`, `{"add":["p2"],"remove":["p1"]}`} {
+		w.do(400, "PATCH", user, body)
+	}
+	w.has(w.do(200, "GET", user, ""), `["p1"]`)
+	w.do(204, "PUT", user, `{"patients":["p2"]}`)
+	w.has(w.do(200, "GET", user, ""), `["p2"]`)
+	w.do(204, "PUT", user, `{"patients":[]}`)
+	w.has(w.do(200, "GET", user, ""), `{"allPatients":false,"patients":[]}`)
+	w.do(204, "PUT", user, `{"allPatients":true}`)
+	w.has(w.do(200, "GET", "tenants/clinic/access", ""), `"user":"a b\u0026c"`, `"allPatients":true`)
+	w.do(400, "GET", "tenants/clinic/access?after=x", "")
+	w.do(400, "PUT", "tenants/clinic/access/user?issuer="+url.QueryEscape(issuer), `{"allPatients":true}`)
+	w.do(400, "PUT", "tenants/clinic/access/user?issuer=https://else.example&user=x", `{"allPatients":true}`)
+	w.audited("clinic", "access-add:1 access-set:3 access-show:4 access-list:1")
+
+	// Every entry is on exactly one page.
+	conn, err := w.pool.Acquire(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(t.Context(), `SELECT set_config('app.tenant_id', '1', false)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Exec(t.Context(), `INSERT INTO access_user (tenant_id, issuer, subject, all_patients) SELECT 1, $1, 'u' || n, false FROM generate_series(1, 1500) n`, issuer); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for path := "tenants/clinic/access"; path != ""; {
+		var page struct {
+			Users []struct{ User string }
+			Next  string
+		}
+		if err := json.Unmarshal([]byte(w.do(200, "GET", path, "")), &page); err != nil {
+			t.Fatal(err)
+		}
+		for _, u := range page.Users {
+			seen[u.User]++
+		}
+		path = ""
+		if page.Next != "" {
+			path = "tenants/clinic/access?after=" + page.Next
+		}
+	}
+	if len(seen) != 1501 || seen["u1500"] != 1 {
+		t.Errorf("listed %d users", len(seen))
+	}
+}
+
+// Every address refuses everybody but administrators, and is described in the contract.
+func TestRoutes(t *testing.T) {
+	w := start(t)
+	b, err := os.ReadFile("../../api/admin.openapi.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]struct {
+			Security []map[string][]string
+		}
+	}
+	if err := json.Unmarshal(b, &spec); err != nil {
+		t.Fatal(err)
+	}
+	var described, exist []string
+	for path, methods := range spec.Paths {
+		for method, o := range methods {
+			described = append(described, strings.ToUpper(method)+" "+path+" "+o.Security[0]["token"][0])
+		}
+	}
+	good := w.token
+	for _, r := range routes {
+		exist = append(exist, r.Pattern+" "+r.Scope)
+		method, path, _ := strings.Cut(r.Pattern, " ")
+		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0").Replace(path)
+		for token, status := range map[string]int{
+			"":                         401,
+			w.tokenOf(w.other, Manage): 401, // a login server that is not the one for administrators
+			w.tokenOf(w.admins, "system/*.cruds user/*.cruds"): 403,
+		} {
+			w.token = token
+			w.do(status, method, path, `{}`)
+		}
+		if r.Scope == Manage {
+			w.token = w.tokenOf(w.admins, View)
+			w.do(403, method, path, `{}`)
+		}
+	}
+	slices.Sort(described)
+	slices.Sort(exist)
+	if !slices.Equal(described, exist) {
+		t.Errorf("the contract has\n%s\nbut the server has\n%s", strings.Join(described, "\n"), strings.Join(exist, "\n"))
+	}
+	w.token = w.tokenOf(w.admins, View)
+	w.do(200, "GET", "tenants", "")
+	wrong, _ := w.admins.Token(map[string]any{"scope": Manage, "aud": "something else"})
+	w.token = wrong
+	w.do(401, "GET", "tenants", "")
+	if strings.Contains(w.logs.String(), good) || strings.Contains(w.logs.String(), wrong) {
+		t.Error("a token is in the log")
+	}
+	w.token = good
+	w.do(400, "POST", "tenants", `{"name":"`+strings.Repeat("x", 3<<20)+`"}`)
+}

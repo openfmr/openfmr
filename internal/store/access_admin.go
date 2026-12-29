@@ -2,14 +2,14 @@ package store
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/openfmr/openfmr/internal/database"
 )
 
 // AccessRule is what a tenant allows one user or app to reach.
@@ -21,11 +21,13 @@ type AccessRule struct {
 // AccessKey names a user or app: the login server, and the "sub" claim in its tokens.
 type AccessKey struct{ Tenant, Issuer, Subject string }
 
+func (k AccessKey) query() string { return "user=" + k.Subject + " issuer=" + k.Issuer }
+
 // SetAccess replaces what a user or app may reach. Like the other functions here, it needs
 // a connection as the owner role, and saves an audit record together with the change.
 func SetAccess(ctx context.Context, conn *pgx.Conn, k AccessKey, rule AccessRule) error {
 	if rule.AllPatients && len(rule.Patients) > 0 {
-		return errors.New("choose either all patients or a list")
+		return refuse("choose either all patients or a list")
 	}
 	return changeAccess(ctx, conn, k, "access-set", rule.Patients, func(tx pgx.Tx, tenant int) error {
 		user, _, err := accessUser(ctx, tx, tenant, k, rule.AllPatients)
@@ -63,7 +65,7 @@ func RemoveAccess(ctx context.Context, conn *pgx.Conn, k AccessKey, patients []s
 		var all bool
 		err := tx.QueryRow(ctx, findAccessUser, tenant, k.Issuer, k.Subject).Scan(&user, &all)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return errors.New("this user has no list")
+			return &database.Refusal{Message: "this user has no list", Missing: true}
 		} else if err != nil {
 			return err
 		}
@@ -76,7 +78,7 @@ func RemoveAccess(ctx context.Context, conn *pgx.Conn, k AccessKey, patients []s
 	})
 }
 
-var errAllPatients = errors.New("this user may reach every patient; use \"set\" to give them a list")
+var errAllPatients = refuse("this user may reach every patient; set a list for them first")
 
 // ShowAccess returns the rule for a user, or [ErrNotFound] if the tenant has none.
 func ShowAccess(ctx context.Context, conn *pgx.Conn, k AccessKey) (rule AccessRule, err error) {
@@ -99,34 +101,18 @@ func asTenant(ctx context.Context, conn *pgx.Conn, slug string, fn func(tx pgx.T
 }
 
 func asTenantWith(ctx context.Context, conn *pgx.Conn, options pgx.TxOptions, slug string, fn func(tx pgx.Tx, tenant int) error) error {
-	return pgx.BeginTxFunc(ctx, conn, options, func(tx pgx.Tx) error {
-		var tenant int
-		err := tx.QueryRow(ctx, `SELECT tenant_id FROM tenant WHERE slug = $1`, slug).Scan(&tenant)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("there is no tenant called %q", slug)
-		} else if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1::int::text, true)`, tenant); err != nil {
-			return err
-		}
-		return fn(tx, tenant)
-	})
+	return pgx.BeginTxFunc(ctx, conn, options, func(tx pgx.Tx) error { return asTenantIn(ctx, tx, slug, fn) })
 }
 
 func changeAccess(ctx context.Context, conn *pgx.Conn, k AccessKey, action string, patients []string, fn func(tx pgx.Tx, tenant int) error) error {
 	if k.Subject == "" {
-		return errors.New("name the user")
+		return refuse("name the user")
 	}
 	return asTenant(ctx, conn, k.Tenant, func(tx pgx.Tx, tenant int) error {
 		if err := fn(tx, tenant); err != nil {
 			return err
 		}
-		t := &Tx{tx: tx, tenant: tenant}
-		return t.Audit(ctx, AuditEntry{
-			RequestID: rand.Text(), Issuer: "openfmr", Subject: "command line", Action: action, Outcome: "success",
-			Query: "user=" + k.Subject + " issuer=" + k.Issuer, Patients: patients,
-		})
+		return commandAudit(ctx, tx, tenant, action, k.query(), patients...)
 	})
 }
 
@@ -138,7 +124,7 @@ func accessUser(ctx context.Context, tx pgx.Tx, tenant int, k AccessKey, all boo
 		tenant, k.Issuer, k.Subject, all)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23503" {
-		return 0, false, fmt.Errorf("%q is not a login server of this tenant; add it with \"openfmr tenant add-issuer\"", k.Issuer)
+		return 0, false, refuse("%q is not a login server of this tenant; add it first", k.Issuer)
 	} else if err != nil {
 		return 0, false, err
 	}
@@ -157,7 +143,7 @@ func addAccess(ctx context.Context, tx pgx.Tx, tenant, user int, ids []string) e
 	}
 	missing := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return slices.Contains(found, id) })
 	if len(missing) > 0 {
-		return fmt.Errorf("no such patients: %s", strings.Join(missing, ", "))
+		return refuse("no such patients: %s", strings.Join(missing, ", "))
 	}
 	_, err = tx.Exec(ctx, `INSERT INTO access_patient (tenant_id, user_id, patient_rid)
 		SELECT $1, $2, rid FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = ANY($3) ON CONFLICT DO NOTHING`, tenant, user, ids)

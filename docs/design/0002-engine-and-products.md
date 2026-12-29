@@ -34,7 +34,15 @@
 
 It planned an admin console as HTML pages inside the engine. **The console becomes a separate product** that uses a management API. The rest stays: neither the engine nor the console may need Node.js to install or run.
 
-The management API will run as a **separate process** with its own port and login. The public server must never hold the password of the database owner, which that API needs.
+The management API runs as a **separate process**, `openfmr admin`, with its own port and login. The public server must never hold the password of the database owner, which that API needs.
+
+| Choice | Why |
+|---|---|
+| One login server for administrators, in the settings of the program and not in the database | Otherwise a tenant's login server, or anyone who can change that table, could make themselves administrator of all tenants |
+| Two scopes, `openfmr.view` and `openfmr.manage`, for all tenants together | Enough for the people who run a server. Administrators of one tenant need rules of their own, and will come with access by care team |
+| It calls the same functions as the commands | One set of rules and one audit, whichever way is used |
+| `openfmr dev` puts it on the port of the FHIR server | Only for practice, where one address is easier |
+| Login servers can't be deleted | Their access lists would go too, and adding the login server again could then give a limited user more than before. A tenant can be suspended |
 
 ## Known exception
 

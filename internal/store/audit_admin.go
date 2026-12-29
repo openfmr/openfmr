@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -12,8 +11,8 @@ import (
 // KeepAudit sets how many days a tenant keeps its audit records. 0 keeps them for ever.
 // The connection must be the owner role. Nothing is deleted before [CleanAudit] runs.
 func KeepAudit(ctx context.Context, conn *pgx.Conn, slug string, days int) error {
-	if days < 0 || days > 100_000 {
-		return errors.New("the number of days must be between 0 and 100000")
+	if err := checkAuditDays(days); err != nil {
+		return err
 	}
 	return asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
 		if _, err := tx.Exec(ctx, `UPDATE tenant SET audit_days = nullif($2::int, 0) WHERE tenant_id = $1`, tenant, days); err != nil {
@@ -21,6 +20,13 @@ func KeepAudit(ctx context.Context, conn *pgx.Conn, slug string, days int) error
 		}
 		return commandAudit(ctx, tx, tenant, "audit-keep", fmt.Sprintf("days=%d", days))
 	})
+}
+
+func checkAuditDays(days int) error {
+	if days < 0 || days > 100_000 {
+		return refuse("the number of days must be between 0 and 100000")
+	}
+	return nil
 }
 
 // CleanedAudit says how many audit records of a tenant [CleanAudit] deleted.

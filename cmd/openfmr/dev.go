@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/openfmr/openfmr/internal/admin"
 	"github.com/openfmr/openfmr/internal/config"
 	"github.com/openfmr/openfmr/internal/database"
 	"github.com/openfmr/openfmr/internal/devlogin"
@@ -84,11 +86,20 @@ func runDev(ctx context.Context, args []string, out io.Writer) error {
 	if err := issuer.Register(mux); err != nil {
 		return err
 	}
+	// A real server runs this as a program of its own; see runAdmin.
+	owner, err := ownerPool(ctx, ownerURL)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	admin.New(owner, admin.Login{Issuer: publicURL + "/dev", Audience: devlogin.Audience}, log).Register(mux)
 	fmt.Fprintf(out, `
 OpenFMR is starting for development. Use made-up data only: anyone on this computer can log in.
 
   FHIR address   %[1]s/%[2]s/fhir
   Get a token    curl -X POST %[1]s/dev/token
+  Management     %[1]s/admin/v1/tenants, with a token for -d scope=openfmr.manage
 
 Press Ctrl+C to stop.
 
