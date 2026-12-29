@@ -48,12 +48,12 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/`, `user/` and `patient/` scopes
 - [Limiting users and apps to some patients](docs/guide/access.md). Everything else stays hidden, also from searches, totals and history
 - An audit record for every request from an identified caller, saved before the answer is sent
-- [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and choosing which ones a tenant uses. Records are not checked against them yet
+- [Loading FHIR packages](docs/guide/packages.md) with the profiles and code lists of any country, and [checking records against them](docs/guide/validation.md#national-profiles)
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What comes next
 
-Checks against national profiles, backup and import, managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
+Backup and import, managing tenants over the API, notifications, and checks of outside code systems, in this order. [What is ready, what comes next, and what we leave out](docs/guide/scope.md) says what to do until then.
 
 **Before the first release** we will publish a benchmark against other FHIR servers that anyone can run again, covering create, read, update, delete, import, search and export. Until then we make no speed claims.
 

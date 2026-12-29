@@ -566,7 +566,8 @@ National profiles and code lists come from FHIR packages. `openfmr package` adds
 - `tenant_package` lists what a tenant uses: the packages it chose, and all that they depend on. Row-level security on `package`, `package_dependency` and `package_definition` shows the server only those, because a package can be private.
 - **A version never changes**, and a link to a dependency stays once it is made. So adding a package never changes what records are checked against, except where something was missing.
 - Definitions are kept as published. The form that the validator needs is made from them when they are used, so improving it needs no new import.
-- By default, a record that breaks a profile will still be saved. A tenant will be able to refuse such records. Otherwise, choosing a package could stop a working system.
+- **In memory**, a definition is kept once for all tenants, under its number in the database. Which one an address means depends on the packages of the tenant, so these are part of the key and nothing is ever out of date. When 64 MB of definitions are loaded, the memory is emptied and starts again.
+- By default, a record that breaks a profile is still saved. Otherwise, choosing a package could stop a working system. A tenant can refuse such records, with `refuse_profile_errors`.
 
 ## Keeping storage small
 

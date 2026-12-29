@@ -28,16 +28,57 @@ curl -X POST 'http://127.0.0.1:8080/demo/fhir/Patient/$validate' \
 The answer is an `OperationOutcome` with status `200`, **whether or not the record is valid**. It is valid when no issue has the severity `error`. Any other status means that the record could not be checked.
 
 - A warning can also mean that the record is valid FHIR, but this server would refuse to save it. See [stricter than FHIR](#stricter-than-fhir).
-- The answer always says what was not checked. If the record names a profile in `meta.profile`, there is a warning, because profiles are not checked yet.
-- Asking for a `profile` other than the base FHIR one is refused with `400`. So is `mode`.
+- The answer always says what was not checked.
+- `mode` is refused with `400`.
 - You can also send a `Parameters` resource with the record in the parameter named `resource`.
 - It does not look at saved records, so it does not notice a reference to a patient that does not exist.
 - The token needs the permission to create that type of record. Each check is audited, without the record itself.
 
+## National profiles
+
+A **profile** adds rules to FHIR for one country or purpose, such as "every patient needs a birth date and a national number". Profiles come in [packages](packages.md), which the person who runs the server loads.
+
+A record says which profiles it follows:
+
+```json
+{
+  "resourceType": "Patient",
+  "meta": { "profile": ["http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient"] }
+}
+```
+
+`$validate` then checks these too. You can also name one in the address, for a record that does not name it:
+
+```text
+POST /clinic/fhir/Patient/$validate?profile=http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient
+```
+
+| Checked | Example of a problem |
+|---|---|
+| How many values an element has | No `birthDate`, where the profile requires it |
+| Set values and patterns | Another code than the one that the profile sets |
+| Kinds of the same element, called slices | No national number among the identifiers |
+| Extensions, with their own profiles | A required extension is missing |
+| Code lists in the packages | A code that is not in the list |
+| Types, and what a reference may point to | Text, where the profile wants a code |
+| The profile's own rules | A national number with a wrong check digit |
+
+Each issue has a severity:
+
+- `error`: the record breaks the profile.
+- `warning`, with the code `invalid`: the profile advises something else, or prefers a code from its own list.
+- `warning`, with the code `not-supported`: **this could not be checked, so nobody knows.** For example, the code list is not in the packages, or the package with the profile is missing.
+
+If the record breaks FHIR's own rules, correct that first. Its profiles are checked after that.
+
+**When you save a record** that breaks a profile, it is still saved, unless your organisation [chose to refuse it](packages.md#refuse-records-that-break-a-profile). Then the answer is `422`, with the same list of problems.
+
 ## Not checked
 
-- National or local profiles, and required extensions
-- Codes from other systems, such as SNOMED CT, LOINC and ICD
+- Codes from systems that are not in your packages, such as SNOMED CT, LOINC and ICD
+- What a reference to another record points to, except its type. Inside a Bundle or a contained resource it is checked
+- `mustSupport`, which is about programs and not records
+- The order of slices, and profiles that were published without a snapshot. `$validate` says so
 - Four lists that FHIR requires but does not contain: media types, currencies, units of measure (UCUM), and one from LOINC
 - Rules that FHIR marks as advice only
 - Whether a referenced record exists, except for patients
