@@ -139,7 +139,7 @@ func TestPackageExamples(t *testing.T) {
 			continue
 		}
 		start := time.Now()
-		found, err := fhir.CheckProfiles(o, urls, library)
+		found, err := fhir.CheckProfiles(o, urls, library, nil)
 		slowest = max(slowest, time.Since(start))
 		if err != nil {
 			t.Fatal(name, err)
@@ -176,7 +176,7 @@ func TestPackageExamples(t *testing.T) {
 				delete(o, "_"+element)
 				if len(fhir.Validate(typ, o)) == 0 {
 					sabotaged++
-					found, _ := fhir.CheckProfiles(o, urls, library)
+					found, _ := fhir.CheckProfiles(o, urls, library, nil)
 					if len(found) == 0 || found[0].Level != fhir.Broken {
 						t.Errorf("%s without %s still follows %s", name, element, url)
 					}

@@ -20,6 +20,7 @@ import (
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/store"
+	"github.com/openfmr/openfmr/internal/terminology"
 )
 
 const maxBody = 2 << 20 // 2 MiB
@@ -31,6 +32,9 @@ type Server struct {
 	log       *slog.Logger
 	publicURL string // how clients reach the server, with no slash at the end
 	version   string
+
+	// Terminology answers questions about codes. nil means that such codes are not checked.
+	Terminology *terminology.Client
 }
 
 // New returns a Server. publicURL is used in links; the Host header is never trusted for this.
@@ -68,7 +72,8 @@ type request struct {
 	form      url.Values     // the parameters of a search
 	newID     string         // the id for a create in a transaction, where other entries refer to it
 
-	validation validation // what $validate works on
+	validation validation       // what $validate works on
+	terms      fhir.Terminology // answers about codes, or nil
 }
 
 // action is what the caller wants to do. It decides the permission and is written to the audit record.
@@ -169,6 +174,9 @@ func (r *request) permit() (err error) {
 
 // run does what a checked request asks for, in a transaction of its own.
 func (s *Server) run(r *request) (res *response) {
+	if err := s.askAboutCodes(r, r); err != nil {
+		return s.fail(r, err)
+	}
 	err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) (err error) {
 		if res, err = r.action.run(s, r, tx); err != nil {
 			return err

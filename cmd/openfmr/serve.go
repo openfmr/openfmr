@@ -17,6 +17,7 @@ import (
 	"github.com/openfmr/openfmr/internal/notify"
 	"github.com/openfmr/openfmr/internal/server"
 	"github.com/openfmr/openfmr/internal/store"
+	"github.com/openfmr/openfmr/internal/terminology"
 )
 
 func runServe(ctx context.Context, _ []string, _ io.Writer) error {
@@ -51,7 +52,13 @@ func serve(ctx context.Context, listener net.Listener, databaseURL, publicURL st
 		return err
 	}
 	defer db.Close()
-	server.New(db, auth.New(db), log, publicURL, version()).Register(mux)
+	fhirServer := server.New(db, auth.New(db), log, publicURL, version())
+	if address := os.Getenv(config.TerminologyURL); address != "" {
+		if fhirServer.Terminology, err = terminology.New(address, os.Getenv(config.TerminologyToken), log); err != nil {
+			return fmt.Errorf("%s %w", config.TerminologyURL, err)
+		}
+	}
+	fhirServer.Register(mux)
 
 	stop, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})

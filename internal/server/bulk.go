@@ -363,6 +363,13 @@ func (s *Server) importLines(r *request, group []*importLine, result *importResu
 			good = append(good, l)
 		}
 	}
+	requests := make([]*request, len(good))
+	for i, l := range good {
+		requests[i] = l.request
+	}
+	if s.askAboutCodes(r, requests...) != nil && r.Context().Err() != nil {
+		return false // other errors come again when the records are saved, and are explained there
+	}
 	answers := map[*importLine]*response{}
 	err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) error {
 		for _, l := range good {

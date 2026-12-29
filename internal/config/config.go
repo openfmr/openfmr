@@ -24,6 +24,10 @@ const (
 	DefaultAdminListen = "127.0.0.1:8081"
 	AdminIssuer        = "OPENFMR_ADMIN_ISSUER"
 	AdminAudience      = "OPENFMR_ADMIN_AUDIENCE"
+
+	// The FHIR address of a terminology server, and a token for it. Both may be empty.
+	TerminologyURL   = "OPENFMR_TERMINOLOGY_URL"
+	TerminologyToken = "OPENFMR_TERMINOLOGY_TOKEN"
 )
 
 // Require returns a setting, or an error that names it when it is missing.

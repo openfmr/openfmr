@@ -133,7 +133,7 @@ func TestCheckProfiles(t *testing.T) {
 			if tt.profile != "" {
 				urls = []string{"http://x/" + tt.profile}
 			}
-			found, err := fhir.CheckProfiles(o, urls, newLibrary(testLibrary...))
+			found, err := fhir.CheckProfiles(o, urls, newLibrary(testLibrary...), nil)
 			if err != nil {
 				t.Fatal(err)
 			}

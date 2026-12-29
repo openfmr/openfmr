@@ -4,16 +4,15 @@ OpenFMR is an **engine**: it stores, checks, finds and protects health records. 
 
 ## Ready
 
-Saving, changing and deleting records with every version kept; [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request, kept as long as you choose; [backup, and export and restore of one organisation](backup.md); [loading national packages](packages.md); [import and export of many records](bulk.md) in FHIR's own format; [managing organisations, logins and access over the web](manage.md); [telling your program when a record changes](notify.md).
+Saving, changing and deleting records with every version kept; [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request, kept as long as you choose; [backup, and export and restore of one organisation](backup.md); [loading national packages](packages.md); [import and export of many records](bulk.md) in FHIR's own format; [managing organisations, logins and access over the web](manage.md); [telling your program when a record changes](notify.md); [checking codes with a terminology server](terminology.md).
 
 ## Needed, and being built
 
-An engine for real patients is not complete without these. We build them in this order:
+An engine for real patients is not complete without these. We build this next:
 
 | | What it brings | Until then |
 |---|---|---|
 | 1 | **Access by care team or department** | A [list of patients](access.md) for each user |
-| 2 | **Connection to a terminology server**, to check codes from SNOMED CT, LOINC or ICD | Such codes are stored, but not checked |
 
 After that come load tests, an outside security review, and a speed test against other FHIR servers that anyone can repeat. Then comes version 1.0. **Until then, don't use it with real patients.**
 

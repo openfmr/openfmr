@@ -10,6 +10,7 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 | `internal/server` | Turns HTTP requests into actions, and results into answers |
 | `internal/admin` | The [management API](manage.md). Runs as a program of its own |
 | `internal/notify` | Sends [notifications](notify.md) from the queue in the database |
+| `internal/terminology` | Asks a [terminology server](terminology.md) about codes |
 | `internal/auth` | Checks tokens and what they allow |
 | `internal/fhir` | Reads FHIR JSON and checks it against the official definitions |
 | `internal/packages` | Reads [FHIR packages](packages.md), the files with national profiles and code lists |

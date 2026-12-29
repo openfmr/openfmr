@@ -67,12 +67,14 @@ type BulkFile struct {
 // clock is a time that no change still being saved can be older than. A change gets its time before
 // it is visible to others, so with the plain time, the next export since then could miss it.
 func (t *Tx) clock(ctx context.Context) (time.Time, error) {
+	// Before the question: if the answer is slow, the time must come out too early, never too late.
+	asked := now()
 	var oldest float64 // seconds that the oldest running transaction of any server has taken
 	err := t.tx.QueryRow(ctx, `
 		SELECT coalesce(extract(epoch FROM max(clock_timestamp() - xact_start)), 0)::float8 FROM pg_stat_activity
 		WHERE datname = current_database() AND usename = current_user`).Scan(&oldest)
 	// Several servers can have slightly different clocks. Exporting a record twice does no harm.
-	return now().Add(-time.Duration(oldest*float64(time.Second)) - 5*time.Second).Truncate(time.Millisecond), err
+	return asked.Add(-time.Duration(oldest*float64(time.Second)) - 5*time.Second).Truncate(time.Millisecond), err
 }
 
 // StartBulkExport chooses the versions that belong in an export: those that are current now.

@@ -253,12 +253,36 @@ type Library interface {
 	CodeSystem(url string) (*CodeSystem, error)
 }
 
+// Terminology answers questions about codes that are not in a [Library]. It must not guess: Unknown
+// is always allowed.
+type Terminology interface {
+	Ask(Question) Answer
+}
+
+// Question is what is asked about a code. Exactly one of ValueSet and Parent may be set.
+type Question struct {
+	System, Code string
+	ValueSet     string // is the code in this value set?
+	Parent       string // is the code a narrower meaning of this one?
+	// With neither: does the code exist?
+}
+
+// Answer is what is known about a code.
+type Answer = answer
+
+// The answers to a [Question].
+const (
+	No      = no
+	Unknown = unknown
+	Yes     = yes
+)
+
 // CheckProfiles checks a resource that [Validate] found no problems in. It uses the profiles in
 // urls, and those that the resource and the ones inside it name in meta.profile. An error means that
-// the library failed.
-func CheckProfiles(o Object, urls []string, library Library) ([]Finding, error) {
+// the library failed. terms may be nil.
+func CheckProfiles(o Object, urls []string, library Library, terms Terminology) ([]Finding, error) {
 	steps := maxSteps
-	c := &checker{library: library, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}}
+	c := &checker{library: library, terms: terms, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}}
 	typ, _ := o["resourceType"].(string)
 	if typ == "Bundle" {
 		for _, e := range objects(o["entry"]) {
@@ -317,6 +341,7 @@ type place struct {
 
 type checker struct {
 	library  Library
+	terms    Terminology // or nil
 	findings *[]Finding
 	seen     map[string]bool // so that the same thing is not reported as unchecked many times
 	steps    *int
@@ -421,9 +446,34 @@ func (c *checker) known(p place, o Object) {
 	if err != nil {
 		c.err = err
 	}
-	if system != nil && system.complete && (version == "" || version == system.version) && !system.has(code) {
-		c.add(Broken, p.path, "has a code that does not exist in "+short(url))
+	if system != nil && system.complete {
+		if (version == "" || version == system.version) && !system.has(code) {
+			c.add(Broken, p.path, "has a code that does not exist in "+short(url))
+		}
+		return
 	}
+	if c.terms == nil || c.err != nil {
+		return
+	}
+	switch c.ask(Question{System: url, Code: code}) {
+	case no:
+		if version == "" {
+			c.add(Broken, p.path, "has a code that does not exist in "+short(url)+", says the terminology server")
+			return
+		}
+		fallthrough // the terminology server may have another version
+	case unknown:
+		c.add(Unchecked, p.path, "has a code that could not be checked, from "+short(url))
+	}
+}
+
+// ask asks the terminology server, if there is one.
+func (c *checker) ask(q Question) answer {
+	// SNOMED CT also allows expressions made of several codes, which few servers understand.
+	if c.terms == nil || q.System == "" || q.Code == "" || q.System == "http://snomed.info/sct" && strings.Trim(q.Code, "0123456789") != "" {
+		return unknown
+	}
+	return c.terms.Ask(q)
 }
 
 // mayLookUp limits how many addresses one resource can make the library look for.
@@ -1181,7 +1231,7 @@ func (c *checker) inValueSet(url string, code coding, open []string) answer {
 			}
 			return no
 		}
-		return unknown
+		return c.ask(Question{System: code.system, Code: code.code, ValueSet: url})
 	}
 	open = append(slices.Clone(open), url)
 	if set.expansion != nil {
@@ -1204,6 +1254,9 @@ func (c *checker) inValueSet(url string, code coding, open []string) answer {
 		case unknown:
 			result = unknown
 		}
+	}
+	if result == unknown {
+		return c.ask(Question{System: code.system, Code: code.code, ValueSet: url})
 	}
 	return result
 }
@@ -1230,7 +1283,7 @@ func (c *checker) inPart(part valueSetPart, code coding, open []string) answer {
 		c.err = err
 	}
 	if system == nil || !system.complete {
-		return unknown
+		return min(result, c.askPart(part, code))
 	}
 	if !system.has(code.code) {
 		return no
@@ -1249,6 +1302,29 @@ func (c *checker) inPart(part valueSetPart, code coding, open []string) answer {
 			}
 		default:
 			result = min(result, unknown)
+		}
+	}
+	return result
+}
+
+// askPart asks about a code whose code system is not in the packages.
+func (c *checker) askPart(part valueSetPart, code coding) answer {
+	if code.plain {
+		return unknown
+	}
+	result := c.ask(Question{System: part.system, Code: code.code})
+	for _, f := range part.filters {
+		switch {
+		case result == no:
+			return no
+		case f.property != "concept" || f.op != "is-a" && f.op != "descendent-of":
+			result = unknown
+		case f.value == code.code:
+			if f.op == "descendent-of" {
+				return no
+			}
+		default:
+			result = min(result, c.ask(Question{System: part.system, Code: code.code, Parent: f.value}))
 		}
 	}
 	return result
