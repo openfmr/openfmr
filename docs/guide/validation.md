@@ -58,8 +58,8 @@ POST /clinic/fhir/Patient/$validate?profile=http://hl7.org/fhir/us/core/Structur
 | How many values an element has | No `birthDate`, where the profile requires it |
 | Set values and patterns | Another code than the one that the profile sets |
 | Kinds of the same element, called slices | No national number among the identifiers |
-| Extensions, with their own profiles | A required extension is missing |
-| Code lists in the packages | A code that is not in the list |
+| Every extension, against its own profile | A required extension is missing, or has the wrong type of value |
+| Code lists in the packages | A code that is not in the list, or does not exist |
 | Types, and what a reference may point to | Text, where the profile wants a code |
 | The profile's own rules | A national number with a wrong check digit |
 
@@ -78,6 +78,8 @@ If the record breaks FHIR's own rules, correct that first. Its profiles are chec
 - Codes from systems that are not in your packages, such as SNOMED CT, LOINC and ICD
 - What a reference to another record points to, except its type. Inside a Bundle or a contained resource it is checked
 - `mustSupport`, which is about programs and not records
+- Answers in a `QuestionnaireResponse` against the questions in its `Questionnaire`
+- Whether an address of an identifier or code system is known, and where an extension may be used
 - The order of slices, and profiles that were published without a snapshot. `$validate` says so
 - Four lists that FHIR requires but does not contain: media types, currencies, units of measure (UCUM), and one from LOINC
 - Rules that FHIR marks as advice only
@@ -102,4 +104,10 @@ HL7 publishes 2,911 example files with FHIR R4. Of these, 2,701 pass. The other 
 
 ```sh
 OPENFMR_FHIR_EXAMPLES=/path/to/examples-json.zip go test -v -run Official ./internal/fhir
+```
+
+**National profiles** are tested with the examples that come with US Core 6.1.0, AU Core 1.0.0, AU Base 5.0.0, the International Patient Summary 1.1.0 and SDC 3.0.0. To run it, put their `.tgz` files, and those of the packages that they need, into one folder:
+
+```sh
+OPENFMR_FHIR_PACKAGES=/path/to/folder go test -v -run PackageExamples ./internal/fhir
 ```

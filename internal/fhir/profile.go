@@ -258,7 +258,7 @@ type Library interface {
 // the library failed.
 func CheckProfiles(o Object, urls []string, library Library) ([]Finding, error) {
 	steps := maxSteps
-	c := &checker{library: library, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}}
+	c := &checker{library: library, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}}
 	typ, _ := o["resourceType"].(string)
 	if typ == "Bundle" {
 		for _, e := range objects(o["entry"]) {
@@ -323,6 +323,7 @@ type checker struct {
 	err      error
 	depth    int
 	entries  map[string]Object // of a Bundle, by fullUrl
+	looked   map[string]bool   // addresses of extensions and code systems
 
 	scope   *scope
 	current Item
@@ -333,6 +334,7 @@ const (
 	maxFindings     = 500
 	maxProfileDepth = 60
 	maxClaims       = 100 // each unknown one costs a query
+	maxLookUps      = 200
 )
 
 func (c *checker) add(level Level, path, message string) {
@@ -342,8 +344,10 @@ func (c *checker) add(level Level, path, message string) {
 		}
 		c.seen[message] = true
 	}
-	if len(*c.findings) < maxFindings {
-		*c.findings = append(*c.findings, Finding{level, Issue{Path: path, Message: message}})
+	// An extension can be reached both through a profile and by itself.
+	f := Finding{level, Issue{Path: path, Message: message}}
+	if len(*c.findings) < maxFindings && !slices.Contains(*c.findings, f) {
+		*c.findings = append(*c.findings, f)
 	}
 }
 
@@ -353,6 +357,7 @@ func (c *checker) resource(p place, more []string) {
 	outer := *c
 	c.scope, c.current = newScope(p.Type, o), p.Item
 	c.claims(p, more)
+	c.everywhere(p)
 	for i, r := range objects(o["contained"]) {
 		typ, _ := r["resourceType"].(string)
 		inside := place{Item{Type: typ, Value: r}, fmt.Sprintf("%s.contained[%d]", p.path, i)}
@@ -367,6 +372,68 @@ func (c *checker) resource(p place, more []string) {
 		}
 	}
 	c.scope, c.current, c.base = outer.scope, outer.current, outer.base
+}
+
+// everywhere checks what holds whether or not a profile mentions it: extensions follow their own
+// definitions, and codes exist in the code systems that are known.
+func (c *checker) everywhere(p place) {
+	if *c.steps--; *c.steps < 0 || c.err != nil {
+		return
+	}
+	o, isObject := p.Value.(Object)
+	switch url, _ := o["url"].(string); {
+	case p.Type == "Extension" && strings.Contains(url, ":") && c.mayLookUp(p, url):
+		c.profile(p, url)
+	case p.Type == "Coding":
+		c.known(p, o)
+	}
+	names := []string{"extension"} // all that a simple value can have
+	if isObject {
+		names = names[:0]
+		for name := range o {
+			base := strings.TrimPrefix(name, "_")
+			if base == name || o[base] == nil {
+				names = append(names, base)
+			}
+		}
+		slices.Sort(names)
+	}
+	for _, name := range names {
+		if p.Type == "Bundle.entry" && name == "resource" {
+			continue // checked on its own
+		}
+		for _, child := range places(p, name) {
+			c.everywhere(child)
+		}
+	}
+}
+
+// known checks that a code exists, if its code system is in the packages. Another version of the
+// code system may have other codes.
+func (c *checker) known(p place, o Object) {
+	url, _ := o["system"].(string)
+	code, _ := o["code"].(string)
+	version, _ := o["version"].(string)
+	if url == "" || code == "" || !c.mayLookUp(p, url) {
+		return
+	}
+	system, err := c.library.CodeSystem(url)
+	if err != nil {
+		c.err = err
+	}
+	if system != nil && system.complete && (version == "" || version == system.version) && !system.has(code) {
+		c.add(Broken, p.path, "has a code that does not exist in "+short(url))
+	}
+}
+
+// mayLookUp limits how many addresses one resource can make the library look for.
+func (c *checker) mayLookUp(p place, url string) bool {
+	if !c.looked[url] && len(c.looked) >= maxLookUps {
+		c.add(Unchecked, p.path, fmt.Sprintf("has extensions or code systems that were not checked, because the resource uses more than %d", maxLookUps))
+		return false
+	}
+	c.looked[url] = true
+	return true
 }
 
 func (c *checker) claims(p place, urls []string) {
@@ -1254,6 +1321,7 @@ func ReadValueSet(content []byte) (*ValueSet, error) {
 
 // CodeSystem is a list of codes and their meaning, from a FHIR package.
 type CodeSystem struct {
+	version  string
 	complete bool
 	anyCase  bool
 	parents  map[string][]string // of every code
@@ -1266,6 +1334,7 @@ func ReadCodeSystem(content []byte) (*CodeSystem, error) {
 		return nil, err
 	}
 	s := &CodeSystem{complete: o["content"] == "complete", anyCase: o["caseSensitive"] == false, parents: map[string][]string{}}
+	s.version, _ = o["version"].(string)
 	var add func(list []Object, parent string)
 	add = func(list []Object, parent string) {
 		for _, c := range list {
