@@ -15,28 +15,32 @@ import (
 type Issue struct {
 	Path    string // such as Patient.name[0].family
 	Message string
+	Local   bool // FHIR allows it, but this server does not save it
 }
 
-const maxIssues = 20
+// MaxIssues is how many problems [Validate] returns at most.
+const MaxIssues = 20
 
 // Validate checks a resource against the official FHIR definitions: its elements and their types,
 // required elements, required value sets, the types references may point to, and the rules
 // that FHIR calls invariants. It does not check profiles or other code systems.
 func Validate(resourceType string, o Object) []Issue {
 	if o["resourceType"] != resourceType || !IsResource(resourceType) {
-		return []Issue{{"resourceType", "must be " + resourceType}}
+		return []Issue{{Path: "resourceType", Message: "must be " + resourceType}}
 	}
 	steps := maxSteps
 	v := &validator{steps: &steps}
 	v.resource(resourceType, resourceType, o)
-	if len(v.issues) > maxIssues {
-		v.issues = v.issues[:maxIssues]
+	v.issues = append(v.issues, v.local...)
+	if len(v.issues) > MaxIssues {
+		v.issues = v.issues[:MaxIssues]
 	}
 	return v.issues
 }
 
 type validator struct {
 	issues []Issue
+	local  []Issue // kept apart, because FHIR's rules are only checked where there are no issues
 	steps  *int
 
 	// The resource being checked. Each resource in a Bundle is checked on its own,
@@ -47,8 +51,8 @@ type validator struct {
 }
 
 func (v *validator) add(path, message string) {
-	if len(v.issues) <= maxIssues {
-		v.issues = append(v.issues, Issue{path, message})
+	if len(v.issues) <= MaxIssues {
+		v.issues = append(v.issues, Issue{Path: path, Message: message})
 	}
 }
 
@@ -186,7 +190,14 @@ func (v *validator) rules(path string, rules []*rule, focus Item) {
 func (v *validator) value(path string, e *element, value any) {
 	before := len(v.issues)
 	if check := primitives[e.typ]; check != nil {
-		if message := check(value); message != "" {
+		message := check(value)
+		if message == unsafeStyle {
+			if len(v.local) <= MaxIssues {
+				v.local = append(v.local, Issue{Path: path, Message: message, Local: true})
+			}
+			message = ""
+		}
+		if message != "" {
 			v.add(path, message)
 			return
 		}

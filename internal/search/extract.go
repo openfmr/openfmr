@@ -369,7 +369,7 @@ func (x *extractor) fits(p *Param, s string) bool {
 	if len(s) <= maxIndexed {
 		return true
 	}
-	x.issues = append(x.issues, fhir.Issue{Path: p.Type, Message: fmt.Sprintf("a value used by the search parameter %s is longer than %d bytes", p.Code, maxIndexed)})
+	x.issues = append(x.issues, fhir.Issue{Path: p.Type, Message: fmt.Sprintf("a value used by the search parameter %s is longer than %d bytes", p.Code, maxIndexed), Local: true})
 	return false
 }
 

@@ -10,10 +10,29 @@ Every record is checked against the official FHIR R4 (4.0.1) definitions. One th
 | What a reference may point to | A patient's `managingOrganization` that is a Patient |
 | FHIR's rules, called invariants | A period that ends before it starts |
 | Contained resources and entries in a Bundle | The same checks, inside |
-| Formatted text (narrative) | A script, or a style that loads something |
+| Formatted text (narrative) | A script, or a form |
 | Patients on this server | A reference to a patient that does not exist |
 
 When a rule can't be decided, the record is accepted. For example, `2026-01` may or may not be before `2026-01-31`.
+
+## Check without saving
+
+Send the record to `$validate` to get the same checks without saving anything:
+
+```sh
+curl -X POST 'http://127.0.0.1:8080/demo/fhir/Patient/$validate' \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","gender":"F"}'
+```
+
+The answer is an `OperationOutcome` with status `200`, **whether or not the record is valid**. It is valid when no issue has the severity `error`. Any other status means that the record could not be checked.
+
+- A warning can also mean that the record is valid FHIR, but this server would refuse to save it. See [stricter than FHIR](#stricter-than-fhir).
+- The answer always says what was not checked. If the record names a profile in `meta.profile`, there is a warning, because profiles are not checked yet.
+- Asking for a `profile` other than the base FHIR one is refused with `400`. So is `mode`.
+- You can also send a `Parameters` resource with the record in the parameter named `resource`.
+- It does not look at saved records, so it does not notice a reference to a patient that does not exist.
+- The token needs the permission to create that type of record. Each check is audited, without the record itself.
 
 ## Not checked
 
@@ -28,6 +47,9 @@ When a rule can't be decided, the record is accepted. For example, `2026-01` may
 - Numbers may have at most 64 characters, and exponents from -100 to 100
 - A record may be at most 2 MB
 - Formatted text may not use styles that load something or cover the page
+- A value used for searching may not be longer than the search index allows
+
+`$validate` reports the last two as warnings. It can't check a record that breaks the first two, so it answers with an error status.
 
 ## Not stored
 

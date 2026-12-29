@@ -29,6 +29,9 @@ var builtInImage = regexp.MustCompile(`url\(['"]?data: ?image/(png|jpeg|gif);bas
 
 var imageData = regexp.MustCompile(`^data: ?image/(png|jpeg|gif);`)
 
+// unsafeStyle is what xhtml returns for text that FHIR allows, but that this server does not save.
+const unsafeStyle = "has a style that loads something or could cover the page, which this server does not save"
+
 func xhtml(v any) string {
 	const message = "must be a <div> with only basic formatting"
 	s, ok := v.(string)
@@ -38,13 +41,14 @@ func xhtml(v any) string {
 	d := xml.NewDecoder(strings.NewReader(s))
 	d.Entity = xml.HTMLEntity
 	depth, roots := 0, 0
+	result := ""
 	for {
 		token, err := d.Token()
 		if errors.Is(err, io.EOF) {
 			if roots != 1 {
 				return message
 			}
-			return ""
+			return result
 		}
 		if err != nil {
 			return message
@@ -64,6 +68,9 @@ func xhtml(v any) string {
 			for _, a := range t.Attr {
 				if !allowedAttribute(a) {
 					return message
+				}
+				if a.Name.Local == "style" && !safeStyle(a.Value) {
+					result = unsafeStyle // but something worse may follow
 				}
 			}
 		case xml.EndElement:
@@ -91,11 +98,13 @@ func allowedAttribute(a xml.Attr) bool {
 	case "href", "src", "cite", "longdesc":
 		return allowedLink(value) || a.Name.Local == "src" &&
 			imageData.MatchString(value)
-	case "style":
-		value = builtInImage.ReplaceAllString(value, "")
-		return !slices.ContainsFunc(unsafeStyles, func(p string) bool { return strings.Contains(value, p) })
 	}
 	return true
+}
+
+func safeStyle(value string) bool {
+	value = builtInImage.ReplaceAllString(strings.ToLower(value), "")
+	return !slices.ContainsFunc(unsafeStyles, func(p string) bool { return strings.Contains(value, p) })
 }
 
 // allowedLink accepts links within the page or site, and links to a few safe kinds of address.

@@ -51,6 +51,11 @@ func (s *Server) metadata(r *request) *response {
 			"conditionalDelete": "not-supported",
 			"referencePolicy":   []any{"literal"},
 			"searchParam":       params,
+			"operation": []any{fhir.Object{
+				"name":          "validate",
+				"definition":    "http://hl7.org/fhir/OperationDefinition/Resource-validate",
+				"documentation": "Checks against the base FHIR R4 definitions. The parameters mode and profile are not supported yet.",
+			}},
 		}
 		if len(links[typ]) > 0 {
 			resource["searchInclude"] = links[typ]
@@ -64,7 +69,7 @@ func (s *Server) metadata(r *request) *response {
 		"resourceType": "CapabilityStatement",
 		"status":       "active",
 		"experimental": true,
-		"date":         "2026-12-24",
+		"date":         "2026-12-29",
 		"kind":         "instance",
 		"fhirVersion":  "4.0.1",
 		"format":       []any{"json"},
