@@ -14,7 +14,7 @@ func (s *Server) metadata(r *request) *response {
 		return problemResponse(errOnlyJSON)
 	}
 	interactions := []any{}
-	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "search-type"} {
+	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "history-type", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
 	}
 	resources := []any{}
@@ -65,6 +65,9 @@ func (s *Server) metadata(r *request) *response {
 		}
 		if typ == "Patient" {
 			resource["operation"] = append(resource["operation"].([]any), fhir.Object{
+				"name": "everything", "definition": "http://hl7.org/fhir/OperationDefinition/Patient-everything",
+				"documentation": "Supports _type, _since, start, end and _count.",
+			}, fhir.Object{
 				"name": "export", "definition": "http://hl7.org/fhir/uv/bulkdata/OperationDefinition/patient-export",
 			})
 		}

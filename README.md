@@ -55,6 +55,7 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 - [Telling your program when a record changes](docs/guide/notify.md), with signed messages that have ids but no health data
 - [Checking codes](docs/guide/terminology.md) from SNOMED CT, LOINC or ICD with a terminology server of your choice
 - [Create only if it doesn't exist, change only a part](docs/guide/changes.md), and change or delete by a search, without creating duplicates
+- The whole file of a patient in one request, with [`$everything`](docs/guide/visit.md#6-open-the-file-again)
 - Protection against overwriting someone else's change, with `If-Match`
 
 ## What comes next

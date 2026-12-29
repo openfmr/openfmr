@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/fhir"
@@ -162,9 +164,16 @@ const (
 
 func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 	query := r.URL.Query()
-	for name := range query {
-		if name != "_count" && name != "_before" && name != "_format" {
-			return nil, &problem{http.StatusBadRequest, "not-supported", "history only supports _count", nil}
+	r.form = query // for the audit
+	whole := r.action.name == "history-type"
+	for name, values := range query {
+		switch {
+		case name == "_count" || name == "_since" || name == "_format" || name == "_pretty" || name == "_before" && !whole || name == "_cursor" && whole:
+		default:
+			return nil, badRequest("not-supported", "history only supports _count and _since")
+		}
+		if len(values) != 1 {
+			return nil, badRequest("invalid", "give each parameter once")
 		}
 	}
 	count, err := number(query.Get("_count"), defaultPage)
@@ -176,20 +185,43 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 	if err != nil {
 		return nil, err
 	}
-	records, total, err := tx.History(r.Context(), r.action.typ, r.action.id, before, int(count)+1)
-	if err != nil {
-		return nil, err
+	var from time.Time
+	if query.Has("_since") {
+		if from, err = since(query.Get("_since")); err != nil {
+			return nil, err
+		}
 	}
-	more := len(records) > int(count) // the extra one only shows whether there is a next page
-	if more {
-		records = records[:count]
+	bundle := fhir.Object{"resourceType": "Bundle", "type": "history"}
+	var records []store.Record
+	next := url.Values{}
+	if whole {
+		// Counting them all could take long, so the answer has no total.
+		var cursor string
+		if records, cursor, err = tx.TypeHistory(r.Context(), r.action.typ, from, query.Get("_cursor"), int(count)); err != nil {
+			return nil, err
+		}
+		if cursor != "" {
+			next.Set("_cursor", cursor)
+		}
+	} else {
+		var total int
+		if records, total, err = tx.History(r.Context(), r.action.typ, r.action.id, from, before, int(count)+1); err != nil {
+			return nil, err
+		}
+		bundle["total"] = total
+		if len(records) > int(count) { // the extra one only shows whether there is a next page
+			records = records[:count]
+			next.Set("_before", strconv.FormatInt(records[count-1].Version, 10))
+		}
 	}
 
-	self := fmt.Sprintf("%s/%s/%s", r.base, r.action.typ, r.action.id)
 	entries := []any{}
 	var about []string
 	for _, v := range records {
 		about = append(about, s.about(r, v.Content)...)
+		if v.Type == "Patient" {
+			about = append(about, v.ID)
+		}
 		request := fhir.Object{"method": v.Method, "url": v.Type + "/" + v.ID}
 		if v.Method == "POST" {
 			request["url"] = v.Type
@@ -201,7 +233,7 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 			status = "204"
 		}
 		entry := fhir.Object{
-			"fullUrl": self,
+			"fullUrl": r.base + "/" + v.Type + "/" + v.ID,
 			"request": request,
 			"response": fhir.Object{
 				"status":       status,
@@ -214,18 +246,25 @@ func (s *Server) history(r *request, tx *store.Tx) (*response, error) {
 		}
 		entries = append(entries, entry)
 	}
-	link := func(relation string, before int64) fhir.Object {
-		url := fmt.Sprintf("%s/_history?_count=%d", self, count)
-		if before > 0 {
-			url += fmt.Sprintf("&_before=%d", before)
+	self := r.base + "/" + strings.TrimSuffix(r.action.typ+"/"+r.action.id, "/") + "/_history?"
+	link := func(relation string, page url.Values) fhir.Object {
+		page.Set("_count", strconv.FormatInt(count, 10))
+		if query.Has("_since") {
+			page.Set("_since", from.Format(time.RFC3339Nano))
 		}
-		return fhir.Object{"relation": relation, "url": url}
+		return fhir.Object{"relation": relation, "url": self + page.Encode()}
 	}
-	links := []any{link("self", before)}
-	if more {
-		links = append(links, link("next", records[count-1].Version))
+	this := url.Values{}
+	for _, name := range []string{"_before", "_cursor"} {
+		if query.Has(name) {
+			this[name] = query[name]
+		}
 	}
-	bundle := fhir.Object{"resourceType": "Bundle", "type": "history", "total": total, "link": links}
+	links := []any{link("self", this)}
+	if len(next) > 0 {
+		links = append(links, link("next", next))
+	}
+	bundle["link"] = links
 	if len(entries) > 0 {
 		bundle["entry"] = entries
 	}

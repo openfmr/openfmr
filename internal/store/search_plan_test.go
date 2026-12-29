@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -55,6 +56,8 @@ func TestSearchesUseIndexes(t *testing.T) {
 		{`INSERT INTO idx_quantity (tenant_id, rid, param_id, code, low, high, exact_low, exact_high, part)
 			SELECT 1, rid, $1, 'mg', n, n, n, n, part FROM (SELECT rid, part, rid / 100 % 1000 AS n FROM resource, generate_series(1, 2) part WHERE res_type = 'Observation') x`,
 			[]any{param("Observation.component-value-quantity")}},
+		{`INSERT INTO resource_version (tenant_id, rid, version_id, res_type, last_updated, method, patients)
+			SELECT 1, rid, 1, res_type, last_updated, 'DELETE', ARRAY[coalesce(s_patient, rid)] FROM resource`, nil},
 		{`VACUUM ANALYZE`, nil},
 	} {
 		if _, err := admin.Exec(ctx, x.sql, x.args...); err != nil {
@@ -129,6 +132,43 @@ func TestSearchesUseIndexes(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("%s: %v", tt.query, err)
+		}
+	}
+	// Reading that is not a search.
+	for _, c := range []Caller{everyone, one, few} {
+		err := s.InTenant(ctx, a, c, func(tx *Tx) error {
+			patient, _, err := tx.find(ctx, "Patient", "p7")
+			if err != nil {
+				return err
+			}
+			var rids []int64
+			if err := tx.tx.QueryRow(ctx, `SELECT array_agg(rid) FROM resource WHERE tenant_id = 1 AND s_patient = $1`, patient).Scan(&rids); err != nil {
+				return err
+			}
+			look := func(name string, limit int) func(sql string, args []any) error {
+				return func(sql string, args []any) error {
+					pages, out, err := explain(ctx, tx, sql, args)
+					t.Logf("%4d pages  %s %s", pages, name, c.Subject+c.Patient)
+					if err == nil && pages > limit {
+						t.Errorf("%s read %d pages, want at most %d\n%s\n%s", name, pages, limit, sql, out)
+					}
+					return err
+				}
+			}
+			errs := []error{
+				look("$everything", 300)(tx.everythingSQL(EverythingQuery{}, []string{"Observation", "Encounter"}, patient, 0, 21)),
+				look("records it refers to", 300)(tx.linkedSQL([]string{"Encounter", "Organization"}, rids)),
+			}
+			if c == everyone { // for the others, it has to look for their few versions among all
+				last := Record{Version: 1, LastUpdated: time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)}
+				errs = append(errs,
+					look("history of a type", 200)(tx.typeHistorySQL("Observation", time.Time{}, nil, 0, 21)),
+					look("its later page", 200)(tx.typeHistorySQL("Observation", time.Time{}, &last, 50000, 21)))
+			}
+			return errors.Join(errs...)
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 	for _, tt := range []test{

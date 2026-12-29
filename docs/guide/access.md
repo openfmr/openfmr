@@ -81,6 +81,7 @@ Which patients a record belongs to follows from its content, such as the `subjec
 - **They can't choose the id of a new record.** `PUT` only changes records that exist; use `POST` to create one. Otherwise the answer would show which ids are in use.
 - **They can't create a Patient**, because a new patient is on nobody's list.
 - **They can only refer to their own patients.** Another patient gives the same error as one that does not exist.
+- **History of a type and `$everything`** hold only what they may see, without a hint that there is more.
 - **A change that finds its record by a search** finds only what they may see.
 - The audit marks it as `denied` when somebody asks for a record that is hidden from them.
 
