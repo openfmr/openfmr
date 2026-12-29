@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"iter"
 	"slices"
@@ -49,7 +50,11 @@ func AddPackages(ctx context.Context, conn *pgx.Conn, files []*packages.File, al
 			} else if string(sum) != string(f.Sum[:]) {
 				return fmt.Errorf("%s was added before from a different file; a published version must not change", f.ID)
 			} else {
-				added = append(added, AddedPackage{ID: f.ID, Already: true})
+				a, err := addSearch(ctx, tx, f)
+				if err != nil {
+					return err
+				}
+				added = append(added, a)
 			}
 		}
 
@@ -114,7 +119,7 @@ func knownPackages(ctx context.Context, tx pgx.Tx) (map[packages.ID][]byte, erro
 func addPackage(ctx context.Context, tx pgx.Tx, f *packages.File) (a AddedPackage, err error) {
 	a.ID = f.ID
 	var id int
-	err = tx.QueryRow(ctx, `INSERT INTO package (name, version, title, fhir_version, checksum) VALUES ($1, $2, $3, $4, $5) RETURNING package_id`,
+	err = tx.QueryRow(ctx, `INSERT INTO package (name, version, title, fhir_version, checksum, has_search) VALUES ($1, $2, $3, $4, $5, true) RETURNING package_id`,
 		f.Name, f.Version, f.Title, f.FHIRVersion, f.Sum[:]).Scan(&id)
 	if err != nil {
 		return a, err
@@ -124,6 +129,25 @@ func addPackage(ctx context.Context, tx pgx.Tx, f *packages.File) (a AddedPackag
 			return a, err
 		}
 	}
+	return a, saveDefinitions(ctx, tx, id, f, &a, func(string) bool { return true })
+}
+
+// addSearch saves the search parameters of a package that was added by a version without them.
+func addSearch(ctx context.Context, tx pgx.Tx, f *packages.File) (a AddedPackage, err error) {
+	a.ID, a.Already = f.ID, true
+	var id int
+	err = tx.QueryRow(ctx, `UPDATE package SET has_search = true WHERE name = $1 AND version = $2 AND NOT has_search RETURNING package_id`, f.Name, f.Version).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return a, nil
+	} else if err != nil {
+		return a, err
+	}
+	err = saveDefinitions(ctx, tx, id, f, &a, func(kind string) bool { return kind == "SearchParameter" })
+	a.Skipped = nil // they were told the first time
+	return a, err
+}
+
+func saveDefinitions(ctx context.Context, tx pgx.Tx, id int, f *packages.File, a *AddedPackage, wanted func(kind string) bool) error {
 	next, stop := iter.Pull2(f.Definitions())
 	defer stop()
 	n, err := tx.CopyFrom(ctx, pgx.Identifier{"package_definition"},
@@ -138,14 +162,17 @@ func addPackage(ctx context.Context, tx pgx.Tx, f *packages.File) (a AddedPackag
 					a.Skipped = append(a.Skipped, d.Name+" "+d.Skipped)
 					continue
 				}
+				if !wanted(d.Kind) {
+					continue
+				}
 				return []any{id, d.Kind, d.URL, d.Version, d.Type, d.Content}, nil
 			}
 		}))
 	if err != nil {
-		return a, fmt.Errorf("save %s: %w", f.ID, err)
+		return fmt.Errorf("save %s: %w", f.ID, err)
 	}
 	a.Definitions = int(n)
-	return a, nil
+	return nil
 }
 
 // linkDependencies connects each dependency that is not linked yet to a package that meets it.
@@ -207,7 +234,10 @@ func refreshTenant(ctx context.Context, tx pgx.Tx, tenant int) error {
 		)
 		INSERT INTO tenant_package (tenant_id, package_id, chosen) SELECT $1, package_id, false FROM needed
 		ON CONFLICT DO NOTHING`, tenant)
-	return err
+	if err != nil {
+		return err
+	}
+	return refreshSearch(ctx, tx, tenant)
 }
 
 // UsePackage makes a tenant use a package and everything it depends on.

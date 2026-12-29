@@ -101,6 +101,7 @@ var routes = []struct {
 	{"GET /admin/v1/tenants/{tenant}/packages", View, listPackages},
 	{"PUT /admin/v1/tenants/{tenant}/packages/{package}", Manage, usePackage},
 	{"DELETE /admin/v1/tenants/{tenant}/packages/{package}", Manage, stopPackage},
+	{"GET /admin/v1/tenants/{tenant}/search-parameters", View, listSearchParameters},
 	{"GET /admin/v1/tenants/{tenant}/webhooks", View, listWebhooks},
 	{"POST /admin/v1/tenants/{tenant}/webhooks", Manage, createWebhook},
 	{"PATCH /admin/v1/tenants/{tenant}/webhooks/{webhook}", Manage, changeWebhook},
@@ -479,6 +480,19 @@ func (c call) changePackage(ctx context.Context, change func(context.Context, *p
 		return refuse(err.Error())
 	}
 	return change(ctx, c.conn, c.tenant(), id)
+}
+
+func listSearchParameters(ctx context.Context, c call) (any, error) {
+	list, err := store.ListOwnSearch(ctx, c.conn, c.tenant())
+	found := []any{}
+	for _, p := range list {
+		o := map[string]any{"type": p.Type, "code": p.Code, "kind": p.Kind, "url": p.URL, "status": p.Status}
+		if p.Problem != "" {
+			o["problem"] = p.Problem
+		}
+		found = append(found, o)
+	}
+	return map[string]any{"searchParameters": found}, err
 }
 
 // ---- Webhooks ----

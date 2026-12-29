@@ -116,7 +116,7 @@ func (r *request) entry(q fhir.Object) (*request, error) {
 	}
 	hr := (&http.Request{Method: text("method"), URL: address, Header: header, RemoteAddr: r.RemoteAddr, Body: http.NoBody}).WithContext(r.Context())
 	hr.SetPathValue("rest", address.Path)
-	return &request{Request: hr, id: r.id, base: r.base, principal: r.principal}, nil
+	return &request{Request: hr, id: r.id, base: r.base, principal: r.principal, searchSet: r.searchSet}, nil
 }
 
 // prepare finds out what the entry wants to do, and checks the permission and the resource.

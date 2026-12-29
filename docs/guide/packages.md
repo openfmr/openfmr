@@ -19,7 +19,7 @@ openfmr package add ips.tgz terminology.tgz dicom.tgz
 - **Either all of them are saved, or none.** FHIR R4 itself is built in.
 - If a package depends on one that is not there, the command names it and stops. With `-allow-missing` it goes on, and `openfmr package list` shows what is missing. When you add it later, it is linked by itself.
 - Only packages for FHIR R4 can be added. Some R4 packages depend on one for R5; those need `-allow-missing`.
-- A version never changes. Adding the same file again does nothing, and a different file with the same name and version is refused.
+- A version never changes. Adding the same file again does nothing (except [once](#search-by-what-a-package-defines)), and a different file with the same name and version is refused.
 - Several versions of a package can be there at once.
 
 ### On the practice server
@@ -57,6 +57,34 @@ openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0
 - Each change is saved in the tenant's audit.
 - These commands need the owner's database address, like `openfmr tenant`.
 
+## Search by what a package defines
+
+Packages can define search parameters for values that FHIR has no search for, such as an extension of your country. As soon as an organisation uses the package, OpenFMR prepares them. See how far it is:
+
+```sh skip
+openfmr package search -slug clinic
+```
+
+```
+Patient?ethnicity (token): ready
+Patient?race (token): preparing
+```
+
+When it says `ready`, use it like any other, also in links and `_include`:
+
+```
+GET /clinic/fhir/Patient?race=2106-3
+GET /clinic/fhir/Observation?patient.race=2106-3&date=2026-05
+```
+
+- **You don't have to do anything, or stop the server.** It indexes the saved records in the background. Until it is done, a search by the new parameter is an error that says so, never a list with records missing.
+- **What FHIR defines stays the same.** If a package has its own `Patient?gender`, for example, it is left out and not listed.
+- `unsupported` means that OpenFMR can't use it, and `failed` that a saved record has a value that is too long or not valid. Both come with a reason. After correcting the record, use `package stop` and `package use` to try again.
+- From then on, a new record with such a value is refused with `422`.
+- `openfmr package stop` takes the parameters away again. Searches that use them then fail.
+- With a token, `GET /clinic/fhir/metadata` lists those that are ready.
+- **Packages that you added before OpenFMR could do this** have none yet. Add the same file again, once.
+
 ## Refuse records that break a profile
 
 Normally, a record that breaks a profile is still saved, because choosing a package must not stop a system that works. When your apps are ready, refuse such records:
@@ -71,6 +99,6 @@ openfmr package check -slug clinic -errors refuse
 
 ## What is kept
 
-Structure definitions (profiles and extensions), value sets and code systems, as they were published. Everything else is left out, such as examples and search parameters. If a file can't be used, `add` says which and why.
+Structure definitions (profiles and extensions), value sets, code systems and search parameters, as they were published. Everything else is left out, such as examples. If a file can't be used, `add` says which and why.
 
 Large code systems such as SNOMED CT, LOINC and ICD are usually not in packages.

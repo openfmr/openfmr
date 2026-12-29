@@ -110,7 +110,6 @@ func (t *Tx) saveIndex(ctx context.Context, rid int64, resourceType string, x *i
 
 func (t *Tx) queueIndex(batch *pgx.Batch, rid int64, resourceType string, x *indexer) {
 	v, systems := x.values, x.systems
-	param := func(code string) int { return t.params.id(resourceType, code) }
 	for i, c := range v.Codes {
 		if i == 0 {
 			continue // in the resource row
@@ -126,6 +125,11 @@ func (t *Tx) queueIndex(batch *pgx.Batch, rid int64, resourceType string, x *ind
 		batch.Queue(`INSERT INTO resource_compartment (tenant_id, patient_rid, rid) SELECT $1, p, $2 FROM unnest($3::bigint[]) p`,
 			t.tenant, rid, compartment)
 	}
+	t.queueValues(batch, rid, v, systems, func(code string) int { return t.paramID(resourceType, code) })
+}
+
+// queueValues saves the values that have tables of their own. param returns the number of a parameter.
+func (t *Tx) queueValues(batch *pgx.Batch, rid int64, v *search.Values, systems map[string]int, param func(code string) int) {
 	for _, x := range v.Tokens {
 		batch.Queue(`INSERT INTO idx_token (tenant_id, rid, param_id, system, code, part) VALUES ($1, $2, $3, $4, $5, $6)`,
 			t.tenant, rid, param(x.Param), systems[x.System], x.Code, x.Part)

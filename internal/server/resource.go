@@ -340,7 +340,7 @@ func check(r *request, o fhir.Object) (d store.Document, issues []fhir.Issue) {
 	if issues = fhir.Validate(r.action.typ, o); len(issues) > 0 {
 		return d, issues
 	}
-	d = store.Document{Object: o, Patients: fhir.LocalPatients(o, r.base)}
+	d = store.Document{Object: o, Patients: fhir.LocalPatients(o, r.base), Base: r.base, Zone: r.principal.Tenant.Zone}
 	d.Values, issues = search.Extract(r.action.typ, o, r.base, r.principal.Tenant.Zone)
 	return d, issues
 }

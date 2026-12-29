@@ -68,6 +68,7 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 	batch.Queue(`SELECT set_config('app.tenant_id', $1::int::text, true)`, t.tenant)
 	batch.Queue(`SELECT user_id, all_patients FROM access_user WHERE tenant_id = $1 AND issuer = $2 AND subject = $3`, t.tenant, c.Issuer, c.Subject)
 	batch.Queue(callerTeams, t.tenant, c.Issuer, c.Subject, c.Teams)
+	batch.Queue(ownKey, t.tenant)
 	results := t.tx.SendBatch(ctx, batch)
 	_, err := results.Exec()
 	var user int
@@ -85,7 +86,14 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 		var x team
 		_, err = pgx.ForEachRow(rows, []any{&x.id, &x.name, &x.newPatients}, func() error { teams = append(teams, x); return nil })
 	}
+	var own string
+	if err == nil {
+		err = results.QueryRow().Scan(&own)
+	}
 	if err := errors.Join(err, results.Close()); err != nil {
+		return err
+	}
+	if err := t.useOwn(ctx, own); err != nil {
 		return err
 	}
 

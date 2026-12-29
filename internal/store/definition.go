@@ -115,11 +115,6 @@ func (l *library) choose(kind, url string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	type candidate struct {
-		ID               int64
-		Version, Package string
-		Chosen           bool
-	}
 	list, err := pgx.CollectRows(rows, pgx.RowToStructByPos[candidate])
 	if err != nil {
 		return 0, err
@@ -130,15 +125,25 @@ func (l *library) choose(kind, url string) (int64, error) {
 	if len(list) == 0 {
 		return 0, nil
 	}
-	return slices.MaxFunc(list, func(a, b candidate) int {
-		if a.Chosen != b.Chosen {
-			if a.Chosen {
-				return 1
-			}
-			return -1
+	return slices.MaxFunc(list, candidate.compare).ID, nil
+}
+
+// candidate is one of several definitions of the same thing.
+type candidate struct {
+	ID               int64
+	Version, Package string
+	Chosen           bool // by the tenant itself, rather than needed by another package
+}
+
+// compare returns more than 0 if c is the better choice.
+func (c candidate) compare(o candidate) int {
+	if c.Chosen != o.Chosen {
+		if c.Chosen {
+			return 1
 		}
-		return cmp.Or(compareVersions(a.Package, b.Package), cmp.Compare(a.ID, b.ID))
-	}).ID, nil
+		return -1
+	}
+	return cmp.Or(compareVersions(c.Package, o.Package), cmp.Compare(c.ID, o.ID))
 }
 
 // compareVersions compares versions such as 1.10.0 and 1.9.0-ballot. A draft is older than its release.

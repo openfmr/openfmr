@@ -149,6 +149,7 @@ func TestManageTenant(t *testing.T) {
 
 	w.has(w.do(200, "GET", "packages", ""), `{"packages":[]}`)
 	w.has(w.do(200, "GET", "tenants/clinic/packages", ""), `{"packages":[]}`)
+	w.has(w.do(200, "GET", "tenants/clinic/search-parameters", ""), `{"searchParameters":[]}`)
 	w.do(404, "PUT", "tenants/clinic/packages/a.b@1.0.0", "")
 	w.do(404, "DELETE", "tenants/clinic/packages/a.b@1.0.0", "")
 	w.do(400, "PUT", "tenants/clinic/packages/x", "")

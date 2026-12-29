@@ -6,7 +6,7 @@ GET /clinic/fhir/Observation?patient=123&code=http://loinc.org|718-7&date=ge2026
 
 Use `POST /clinic/fhir/Patient/_search` with the parameters as a form to keep names and identifiers out of web addresses, which are often logged.
 
-Every record type has the search parameters that FHIR R4 defines for it, except those under "Not built yet". `GET /clinic/fhir/metadata` lists them all. **An unknown or unsupported parameter is an error**, so a spelling mistake never returns more records than you asked for.
+Every record type has the search parameters that FHIR R4 defines for it, except those under "Not built yet". [Your packages can add more](packages.md#search-by-what-a-package-defines). `GET /clinic/fhir/metadata` lists them all. **An unknown or unsupported parameter is an error**, so a spelling mistake never returns more records than you asked for.
 
 ## Combining conditions
 

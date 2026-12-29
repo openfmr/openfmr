@@ -82,6 +82,7 @@ var readOnly = []string{
 	`WITH p AS (INSERT INTO package (name, version, title, fhir_version, checksum) VALUES ('x', '1', '', '4.0.1', '') RETURNING package_id)
 		INSERT INTO tenant_package (tenant_id, package_id, chosen) SELECT 1, package_id, true FROM p`,
 	`INSERT INTO webhook (tenant_id, name, url, types, secret) VALUES (1, 'x', '', '{}', '')`,
+	`INSERT INTO tenant_search_param (tenant_id, res_type, code, kind, expression, targets, url, status) VALUES (1, 'Patient', 'x', 'token', '', '{}', '', 'unsupported')`,
 	`INSERT INTO access_team (tenant_id, name) VALUES (1, 'x')`,
 	`INSERT INTO access_team_user (tenant_id, team_id, user_id) SELECT 1, (SELECT max(team_id) FROM access_team), (SELECT max(user_id) FROM access_user)`,
 	`INSERT INTO access_team_source (tenant_id, team_id, kind, target) SELECT 1, (SELECT max(team_id) FROM access_team), 'visit', 'Location/x'`,

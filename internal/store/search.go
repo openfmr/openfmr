@@ -41,6 +41,9 @@ type Found struct {
 // Search runs a search in this tenant. The query plans are explained under
 // "Search" in docs/design/0001-storage-and-tenancy.md.
 func (t *Tx) Search(ctx context.Context, q *search.Query) (*Result, error) {
+	if err := t.sameOwn(q); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, MaxSearchTime)
 	defer cancel()
 	b, err := t.newBuilder(ctx, q)
@@ -94,7 +97,7 @@ func (t *Tx) count(ctx context.Context, b *builder) (n int, err error) {
 // includeSQL finds the resources on the other side of a link from, or to, these rows,
 // which are all of one type.
 func (t *Tx) includeSQL(i search.Include, resourceType string, rids []int64) (sql string, args []any) {
-	args = []any{t.tenant, rids, i.Types(), maxIncluded + 1, t.params.id(i.Param.Type, i.Param.Code)}
+	args = []any{t.tenant, rids, i.Types(), maxIncluded + 1, t.paramID(i.Param.Type, i.Param.Code)}
 	inColumn := i.Param.Promoted == search.PatientColumn // links to patients are in the resource row
 	const columns = `SELECT rid, res_type, id, convert_to(content::text, 'UTF8') FROM resource t WHERE tenant_id = $1 AND NOT deleted AND `
 	const order = ` ORDER BY res_type, s_end DESC NULLS LAST, rid DESC LIMIT $4`

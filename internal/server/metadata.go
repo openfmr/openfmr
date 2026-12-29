@@ -13,6 +13,7 @@ func (s *Server) metadata(r *request) *response {
 	if !wantsJSON(r) {
 		return problemResponse(errOnlyJSON)
 	}
+	set := s.ownSearch(r)
 	interactions := []any{}
 	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "history-type", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
@@ -20,8 +21,8 @@ func (s *Server) metadata(r *request) *response {
 	resources := []any{}
 	links, backLinks := map[string][]any{}, map[string][]any{}
 	for _, typ := range fhir.Types {
-		for _, p := range search.Params(typ) {
-			if !p.Links {
+		for _, p := range set.Params(typ) {
+			if !p.Links || p.NotReady {
 				continue
 			}
 			link := typ + ":" + p.Code
@@ -36,8 +37,10 @@ func (s *Server) metadata(r *request) *response {
 			fhir.Object{"name": "_id", "type": "token"},
 			fhir.Object{"name": "_lastUpdated", "type": "date"},
 		}
-		for _, p := range search.Params(typ) {
-			params = append(params, fhir.Object{"name": p.Code, "type": string(p.Kind)})
+		for _, p := range set.Params(typ) {
+			if !p.NotReady {
+				params = append(params, fhir.Object{"name": p.Code, "type": string(p.Kind)})
+			}
 		}
 		resource := fhir.Object{
 			"type":              typ,
@@ -104,4 +107,22 @@ func (s *Server) metadata(r *request) *response {
 		return problemResponse(errInternal)
 	}
 	return &response{status: http.StatusOK, body: body}
+}
+
+// ownSearch returns the search parameters that the tenant has from packages, if the caller may know
+// them: they are only for those with a valid token. Everybody else gets the public answer.
+func (s *Server) ownSearch(r *request) *search.Set {
+	header := r.Header.Get("Authorization")
+	if header == "" {
+		return nil
+	}
+	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), header)
+	if err != nil {
+		return nil
+	}
+	set, err := s.store.SearchSet(r.Context(), p.Tenant)
+	if err != nil {
+		s.log.Error("could not read the search parameters", "request", r.id, "error", err)
+	}
+	return set
 }
