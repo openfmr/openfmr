@@ -222,27 +222,49 @@ func TestExpressions(t *testing.T) {
 	}
 }
 
-// A resource made to be slow must be refused quickly.
+// A resource made to be slow must not take much longer than its size explains. This compares two
+// sizes, because the time alone depends on the machine and on the race detector.
 func TestSlowResource(t *testing.T) {
-	item := `{"linkId":"%d","type":"display"}`
-	var items []string
-	for i := range 60_000 {
-		items = append(items, fmt.Sprintf(item, i))
-	}
-	for name, body := range map[string]string{
-		"wide":   `{"resourceType":"Questionnaire","status":"draft","item":[` + strings.Join(items, ",") + `]}`,
-		"nested": `{"resourceType":"Bundle","type":"collection","entry":[` + strings.Repeat(`{"link":[{"relation":"a","url":"a"}]},`, 40_000) + `{"fullUrl":"http://x"}]}`,
-	} {
-		o, err := Parse([]byte(body))
-		if err != nil {
-			t.Fatal(err)
+	wide := func(n int) string {
+		var items []string
+		for i := range n {
+			items = append(items, fmt.Sprintf(`{"linkId":"%d","type":"display"}`, i))
 		}
-		start := time.Now()
-		Validate(o["resourceType"].(string), o)
-		if d := time.Since(start); d > 10*time.Second {
-			t.Errorf("%s: %v for %d bytes", name, d, len(body))
-		} else {
-			t.Logf("%s: %v for %d bytes", name, d, len(body))
+		return `{"resourceType":"Questionnaire","status":"draft","item":[` + strings.Join(items, ",") + `]}`
+	}
+	nested := func(n int) string {
+		return `{"resourceType":"Bundle","type":"collection","entry":[` + strings.Repeat(`{"link":[{"relation":"a","url":"a"}]},`, n) + `{"fullUrl":"http://x"}]}`
+	}
+	for name, tt := range map[string]struct {
+		body func(n int) string
+		n    int
+	}{"wide": {wide, 60_000}, "nested": {nested, 40_000}} {
+		measure := func(n int) time.Duration {
+			o, err := Parse([]byte(tt.body(n)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			Validate(o["resourceType"].(string), o)
+			return time.Since(start)
+		}
+		// Four times the size should take 4 times as long. If each part looked at all others, it
+		// would be 16 times. Other work on the machine can disturb one try, but hardly all of them.
+		var small, large time.Duration
+		for try := range 4 {
+			if d := measure(tt.n / 4); try == 0 || d < small {
+				small = d
+			}
+			if d := measure(tt.n); try == 0 || d < large {
+				large = d
+			}
+			if large < 8*small {
+				break
+			}
+		}
+		t.Logf("%s: %v, and %v for a quarter", name, large, small)
+		if large >= 8*small || large > time.Minute {
+			t.Errorf("%s: %v, but only %v for a quarter of the size", name, large, small)
 		}
 	}
 }
