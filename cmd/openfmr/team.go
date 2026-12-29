@@ -31,6 +31,7 @@ Usage:
   -care-team Organization/d,...      patients with an active care team of it
   -keep-days n                       how long after that has ended the team still reaches them (normal: 0)
   -new-patients                      members may register patients, who then join the team
+  -emergency-hours n                 members may reach any patient for so long, if they give a reason (normal: 0, not at all)
 `
 	if len(args) == 0 || !slices.Contains([]string{"set", "add", "remove", "show", "delete", "list"}, args[0]) {
 		fmt.Fprint(out, help)
@@ -50,6 +51,7 @@ Usage:
 		flags.StringVar(&visit, "visit", "", "patients with a visit at these places or organisations")
 		flags.StringVar(&careTeam, "care-team", "", "patients with an active care team of these organisations")
 		flags.IntVar(&rule.KeepDays, "keep-days", 0, "how long after that has ended the team still reaches them")
+		flags.IntVar(&rule.EmergencyHours, "emergency-hours", 0, "for how long members may reach any patient, with a reason")
 		flags.BoolVar(&rule.NewPatients, "new-patients", false, "members may register patients")
 	case "add", "remove":
 		flags.StringVar(&issuer, "issuer", "", "address of the login server of the users")
@@ -130,6 +132,9 @@ func describe(r store.TeamRule) (s string) {
 	}
 	if r.KeepDays > 0 {
 		s += fmt.Sprintf("; kept for %d days", r.KeepDays)
+	}
+	if r.EmergencyHours > 0 {
+		s += fmt.Sprintf("; emergency access for %d hours", r.EmergencyHours)
 	}
 	if r.NewPatients {
 		s += "; may register patients"

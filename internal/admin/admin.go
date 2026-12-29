@@ -98,6 +98,8 @@ var routes = []struct {
 	{"PUT /admin/v1/tenants/{tenant}/teams/{team}", Manage, setTeam},
 	{"PATCH /admin/v1/tenants/{tenant}/teams/{team}", Manage, changeTeam},
 	{"DELETE /admin/v1/tenants/{tenant}/teams/{team}", Manage, deleteTeam},
+	{"GET /admin/v1/tenants/{tenant}/emergencies", View, listEmergencies},
+	{"PATCH /admin/v1/tenants/{tenant}/emergencies/{emergency}", Manage, changeEmergency},
 	{"GET /admin/v1/tenants/{tenant}/packages", View, listPackages},
 	{"PUT /admin/v1/tenants/{tenant}/packages/{package}", Manage, usePackage},
 	{"DELETE /admin/v1/tenants/{tenant}/packages/{package}", Manage, stopPackage},
@@ -386,6 +388,8 @@ type teamRule struct {
 	CareTeam     []string `json:"careTeam"`
 	KeepDays     int      `json:"keepDays"`
 	NewPatients  bool     `json:"newPatients"`
+
+	EmergencyHours int `json:"emergencyHours"`
 }
 
 type teamUser struct {
@@ -449,6 +453,50 @@ func changeTeam(ctx context.Context, c call) (any, error) {
 
 func deleteTeam(ctx context.Context, c call) (any, error) {
 	return nil, store.DeleteTeam(ctx, c.conn, c.tenant(), c.PathValue("team"))
+}
+
+// ---- Emergency access ----
+
+func listEmergencies(ctx context.Context, c call) (any, error) {
+	q := c.URL.Query()
+	list, err := store.ListEmergencies(ctx, c.conn, c.tenant(), q.Get("all") == "true", q.Get("after"), maxPage+1)
+	if err != nil {
+		return nil, err
+	}
+	answer := map[string]any{}
+	if len(list) > maxPage {
+		list = list[:maxPage]
+		answer["next"] = list[maxPage-1].ID
+	}
+	found := []any{}
+	for _, e := range list {
+		o := map[string]any{"id": e.ID, "issuer": e.Issuer, "user": e.User, "clientId": e.ClientID, "patient": e.Patient, "reason": e.Reason,
+			"started": e.Started.UTC(), "ends": e.Ends.UTC(), "reviewed": e.Reviewed != nil}
+		if e.Reviewed != nil {
+			o["reviewedAt"], o["reviewedBy"], o["note"] = e.Reviewed.UTC(), e.ReviewedBy, e.Note
+		}
+		found = append(found, o)
+	}
+	answer["emergencies"] = found
+	return answer, nil
+}
+
+func changeEmergency(ctx context.Context, c call) (any, error) {
+	var b struct {
+		End, Reviewed bool
+		Note          string
+	}
+	if err := c.read(&b); err != nil {
+		return nil, err
+	}
+	if b.Note != "" && !b.Reviewed {
+		return nil, refuse("a note needs reviewed")
+	}
+	change := store.EmergencyChange{End: b.End}
+	if b.Reviewed {
+		change.Review = &b.Note
+	}
+	return nil, store.ChangeEmergency(ctx, c.conn, c.tenant(), c.PathValue("emergency"), change)
 }
 
 // ---- Packages ----

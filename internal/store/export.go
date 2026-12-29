@@ -32,15 +32,16 @@ const maxLine = 64 << 20
 
 // line is one line of an export. Exactly one of the fields is set.
 type line struct {
-	Tenant  *exportedTenant  `json:"tenant,omitempty"`
-	Issuer  *exportedIssuer  `json:"issuer,omitempty"`
-	Package *exportedPackage `json:"package,omitempty"`
-	Record  *exportedRecord  `json:"record,omitempty"`
-	Version *exportedVersion `json:"version,omitempty"`
-	User    *exportedUser    `json:"user,omitempty"`
-	Team    *exportedTeam    `json:"team,omitempty"`
-	Event   *exportedEvent   `json:"event,omitempty"`
-	End     *exportedEnd     `json:"end,omitempty"`
+	Tenant    *exportedTenant    `json:"tenant,omitempty"`
+	Issuer    *exportedIssuer    `json:"issuer,omitempty"`
+	Package   *exportedPackage   `json:"package,omitempty"`
+	Record    *exportedRecord    `json:"record,omitempty"`
+	Version   *exportedVersion   `json:"version,omitempty"`
+	User      *exportedUser      `json:"user,omitempty"`
+	Team      *exportedTeam      `json:"team,omitempty"`
+	Emergency *exportedEmergency `json:"emergency,omitempty"`
+	Event     *exportedEvent     `json:"event,omitempty"`
+	End       *exportedEnd       `json:"end,omitempty"`
 }
 
 type exportedTenant struct {
@@ -90,17 +91,21 @@ type exportedUser struct {
 
 // exportedTeam comes after the users, who are its members.
 type exportedTeam struct {
-	Name        string
-	KeepDays    int
-	NewPatients bool
-	Sources     []teamSource
-	Users       []teamMember
-	Patients    []string
+	Name           string
+	KeepDays       int
+	NewPatients    bool
+	EmergencyHours int `json:",omitempty"`
+	Sources        []teamSource
+	Users          []teamMember
+	Patients       []string
 }
 
 type teamSource struct{ Kind, Target string }
 
 type teamMember struct{ Issuer, Subject string }
+
+// exportedEmergency is one use of emergency access.
+type exportedEmergency struct{ EmergencyInfo }
 
 type exportedEvent struct {
 	ID                         string
@@ -113,6 +118,7 @@ type exportedEvent struct {
 	Query                      *string
 	Patients                   []string
 	Teams                      []string `json:",omitempty"`
+	Emergency                  bool     `json:",omitempty"`
 }
 
 type exportedEnd struct {
@@ -121,7 +127,7 @@ type exportedEnd struct {
 }
 
 // ExportCounts says how much is in an export.
-type ExportCounts struct{ Records, Versions, Users, Teams, Events int }
+type ExportCounts struct{ Records, Versions, Users, Teams, Emergencies, Events int }
 
 // ---- Writing ----
 
@@ -150,7 +156,7 @@ func ExportTenant(ctx context.Context, conn *pgx.Conn, slug, publicURL string, o
 	err = asTenantWith(ctx, conn, pgx.TxOptions{IsoLevel: pgx.RepeatableRead}, slug, func(tx pgx.Tx, tenant int) error {
 		e := &exporter{ctx: ctx, tx: tx, tenant: tenant, w: w, n: &n}
 		for _, part := range []func() error{
-			func() error { return e.settings(publicURL) }, e.records, e.versions, e.users, e.teams, e.events,
+			func() error { return e.settings(publicURL) }, e.records, e.versions, e.users, e.teams, e.emergencies, e.events,
 		} {
 			if err := part(); err != nil {
 				return err
@@ -267,22 +273,29 @@ func (e *exporter) users() error {
 func (e *exporter) teams() error {
 	var x exportedTeam
 	var sources, users []byte
-	return e.each(&e.n.Teams, `SELECT t.name, t.keep_days, t.new_patients, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1 ORDER BY t.name`,
-		[]any{&x.Name, &x.KeepDays, &x.NewPatients, &sources, &users, &x.Patients}, func() (line, error) {
+	return e.each(&e.n.Teams, `SELECT t.name, t.keep_days, t.new_patients, t.emergency_hours, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1 ORDER BY t.name`,
+		[]any{&x.Name, &x.KeepDays, &x.NewPatients, &x.EmergencyHours, &sources, &users, &x.Patients}, func() (line, error) {
 			x.Sources, x.Users = nil, nil // not the lists of the team before
 			return line{Team: &x}, errors.Join(json.Unmarshal(sources, &x.Sources), json.Unmarshal(users, &x.Users))
 		})
 }
 
+func (e *exporter) emergencies() error {
+	var x exportedEmergency
+	return e.each(&e.n.Emergencies, emergencyInfo+`ORDER BY e.started_at, e.emergency_id`,
+		[]any{&x.ID, &x.Issuer, &x.User, &x.ClientID, &x.Patient, &x.Reason, &x.Started, &x.Ends, &x.Reviewed, &x.ReviewedBy, &x.Note},
+		func() (line, error) { return line{Emergency: &x}, nil })
+}
+
 func (e *exporter) events() error {
 	var v exportedEvent
 	return e.each(&e.n.Events, `
-		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query, coalesce(p.ids, '{}'), teams
+		SELECT audit_id::text, occurred_at, request_id, issuer, subject, client_id, source_ip::text, action, outcome, res_type, res_id, version_id, query, coalesce(p.ids, '{}'), teams, emergency
 		FROM audit_event e LEFT JOIN (
 			SELECT occurred_at, audit_id, array_agg(patient_id ORDER BY patient_id) AS ids FROM audit_patient WHERE tenant_id = $1 GROUP BY 1, 2
 		) p USING (occurred_at, audit_id)
 		WHERE e.tenant_id = $1 ORDER BY occurred_at, audit_id`,
-		[]any{&v.ID, &v.At, &v.RequestID, &v.Issuer, &v.Subject, &v.ClientID, &v.SourceIP, &v.Action, &v.Outcome, &v.Type, &v.Record, &v.Version, &v.Query, &v.Patients, &v.Teams},
+		[]any{&v.ID, &v.At, &v.RequestID, &v.Issuer, &v.Subject, &v.ClientID, &v.SourceIP, &v.Action, &v.Outcome, &v.Type, &v.Record, &v.Version, &v.Query, &v.Patients, &v.Teams, &v.Emergency},
 		func() (line, error) { return line{Event: &v}, nil })
 }
 
@@ -486,14 +499,20 @@ func (r *restorer) line(l line) error {
 	case l.Team != nil:
 		n.Teams++
 		return r.team(l.Team)
+	case l.Emergency != nil:
+		n.Emergencies++
+		x := l.Emergency
+		return r.queue(0, `INSERT INTO access_emergency (tenant_id, emergency_id, issuer, subject, client_id, patient_rid, reason, started_at, ends_at, reviewed_at, reviewed_by, note)
+			SELECT $1, $2::text::uuid, $3, $4, $5, rid, $7, $8, $9, $10, $11, $12 FROM resource WHERE tenant_id = $1 AND res_type = 'Patient' AND id = $6`,
+			x.ID, x.Issuer, x.User, x.ClientID, x.Patient, x.Reason, x.Started, x.Ends, x.Reviewed, x.ReviewedBy, x.Note)
 	case l.Event != nil:
 		n.Events++
 		e := l.Event
 		return r.queue(0, `
 			WITH p AS (INSERT INTO audit_patient (tenant_id, occurred_at, audit_id, patient_id) SELECT $1, $3, $2::text::uuid, unnest($15::text[]))
-			INSERT INTO audit_event (tenant_id, audit_id, occurred_at, request_id, issuer, subject, client_id, source_ip, action, outcome, res_type, res_id, version_id, query, teams)
-			VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8::text::inet, $9, $10, $11, $12, $13, $14, $16)`,
-			e.ID, e.At, e.RequestID, e.Issuer, e.Subject, e.ClientID, e.SourceIP, e.Action, e.Outcome, e.Type, e.Record, e.Version, e.Query, orEmpty(e.Patients), e.Teams)
+			INSERT INTO audit_event (tenant_id, audit_id, occurred_at, request_id, issuer, subject, client_id, source_ip, action, outcome, res_type, res_id, version_id, query, teams, emergency)
+			VALUES ($1, $2::text::uuid, $3, $4, $5, $6, $7, $8::text::inet, $9, $10, $11, $12, $13, $14, $16, $17)`,
+			e.ID, e.At, e.RequestID, e.Issuer, e.Subject, e.ClientID, e.SourceIP, e.Action, e.Outcome, e.Type, e.Record, e.Version, e.Query, orEmpty(e.Patients), e.Teams, e.Emergency)
 	case l.End != nil:
 		r.expected = l.End.Counts
 		return r.flush()
@@ -506,8 +525,8 @@ func (r *restorer) team(x *exportedTeam) error {
 		return err
 	}
 	var id int
-	err := r.tx.QueryRow(r.ctx, `INSERT INTO access_team (tenant_id, name, keep_days, new_patients) VALUES ($1, $2, $3, $4) RETURNING team_id`,
-		r.tenant, x.Name, x.KeepDays, x.NewPatients).Scan(&id)
+	err := r.tx.QueryRow(r.ctx, `INSERT INTO access_team (tenant_id, name, keep_days, new_patients, emergency_hours) VALUES ($1, $2, $3, $4, $5) RETURNING team_id`,
+		r.tenant, x.Name, x.KeepDays, x.NewPatients, x.EmergencyHours).Scan(&id)
 	if err != nil {
 		return err
 	}

@@ -71,6 +71,11 @@ func CleanAudit(ctx context.Context, conn *pgx.Conn) ([]CleanedAudit, error) {
 					return err
 				}
 				more = n == int64(auditBatch)
+				if !more { // they are part of the audit
+					if _, err := tx.Exec(ctx, `DELETE FROM access_emergency WHERE tenant_id = $1 AND ends_at < $2`, tenant, d.Before); err != nil {
+						return err
+					}
+				}
 				if n == 0 {
 					return nil
 				}

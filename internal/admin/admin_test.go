@@ -147,6 +147,12 @@ func TestManageTenant(t *testing.T) {
 	w.has(w.do(200, "PATCH", "tenants/clinic", `{"suspended":false,"auditDays":0,"name":"New","refuseProfileErrors":true}`),
 		`"suspended":false`, `"auditDays":0`, `"name":"New"`, `"refuseProfileErrors":true`)
 
+	w.has(w.do(200, "GET", "tenants/clinic/emergencies?all=true", ""), `{"emergencies":[]}`)
+	w.do(404, "GET", "tenants/clinic/emergencies?after=x", "")
+	w.do(404, "PATCH", "tenants/clinic/emergencies/x", `{"reviewed":true,"note":"fine"}`)
+	for _, body := range []string{`{}`, `{"note":"x"}`, `{"reviewed":true,"note":"` + strings.Repeat("x", 501) + `"}`} {
+		w.do(400, "PATCH", "tenants/clinic/emergencies/x", body)
+	}
 	w.has(w.do(200, "GET", "packages", ""), `{"packages":[]}`)
 	w.has(w.do(200, "GET", "tenants/clinic/packages", ""), `{"packages":[]}`)
 	w.has(w.do(200, "GET", "tenants/clinic/search-parameters", ""), `{"searchParameters":[]}`)
@@ -305,12 +311,12 @@ func TestManageTeams(t *testing.T) {
 	w.do(404, "DELETE", ward, "")
 	w.do(404, "PUT", "tenants/nobody/teams/x", `{}`)
 	for _, body := range []string{``, `{"visit":["Location/no"]}`, `{"visit":["Patient/p1"]}`, `{"visit":"Location/w"}`, `{"careTeam":["Location/w"]}`, `{"organization":["o"]}`,
-		`{"keepDays":-1}`, `{"keepDays":366}`, `{"users":[]}`} {
+		`{"keepDays":-1}`, `{"keepDays":366}`, `{"emergencyHours":73}`, `{"emergencyHours":-1}`, `{"users":[]}`} {
 		w.do(400, "PUT", ward, body)
 	}
 	w.has(w.do(200, "GET", "tenants/clinic/teams", ""), `{"teams":[]}`)
-	w.do(204, "PUT", ward, `{"visit":["Location/w","Organization/o","Location/w"],"organization":["Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true}`)
-	const rule = `"organization":["Organization/o"],"visit":["Location/w","Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true`
+	w.do(204, "PUT", ward, `{"visit":["Location/w","Organization/o","Location/w"],"organization":["Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true,"emergencyHours":4}`)
+	const rule = `"organization":["Organization/o"],"visit":["Location/w","Organization/o"],"careTeam":["Organization/o"],"keepDays":7,"newPatients":true,"emergencyHours":4`
 	w.do(204, "PATCH", ward, `{"addPatients":["p1","p2"],"addUsers":[{"issuer":"`+issuer+`","user":"a"},{"issuer":"`+issuer+`","user":"b"}]}`)
 	for _, body := range []string{`{}`, `{"addPatients":["nobody"]}`, `{"removePatients":["p1"],"addPatients":["nobody"]}`, `{"addUsers":[{"issuer":"https://else.example","user":"a"}]}`,
 		`{"addUsers":[{"issuer":"` + issuer + `"}]}`} {
@@ -318,9 +324,26 @@ func TestManageTeams(t *testing.T) {
 	}
 	w.has(w.do(200, "GET", ward, ""), `{"name":"ward 3/नेपाल",`+rule+`,"users":[{"issuer":"`+issuer+`","user":"a"},{"issuer":"`+issuer+`","user":"b"}],"patients":["p1","p2"]}`)
 	w.has(w.do(200, "GET", "tenants/clinic/teams", ""), rule+`,"users":2,"patients":2}`)
+	// A member uses emergency access, and an administrator looks at it.
+	err = w.app.InTenant(t.Context(), tenant, store.Caller{Issuer: issuer, Subject: "a"}, func(tx *store.Tx) error {
+		_, _, err := tx.StartEmergency(t.Context(), &store.Emergency{ID: "p2", Reason: "why"}, issuer, "a", "app")
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := w.do(200, "GET", "tenants/clinic/emergencies", "")
+	w.has(list, `"user":"a"`, `"clientId":"app"`, `"patient":"p2"`, `"reason":"why"`, `"reviewed":false`)
+	_, id, _ := strings.Cut(list, `"id":"`)
+	id, _, _ = strings.Cut(id, `"`)
+	w.do(204, "PATCH", "tenants/clinic/emergencies/"+id, `{"reviewed":true,"note":"fine","end":true}`)
+	w.has(w.do(200, "GET", "tenants/clinic/emergencies", ""), `{"emergencies":[]}`)
+	w.has(w.do(200, "GET", "tenants/clinic/emergencies?all=true", ""), `"reviewed":true`, `"reviewedBy":"boss"`, `"note":"fine"`)
+	w.has(w.do(200, "GET", "tenants/clinic/emergencies?all=true&after="+id, ""), `{"emergencies":[]}`)
+
 	w.do(204, "PATCH", ward, `{"removePatients":["p1"],"removeUsers":[{"issuer":"`+issuer+`","user":"a"}]}`)
 	w.do(204, "PUT", ward, `{}`) // the lists stay
-	w.has(w.do(200, "GET", ward, ""), `"organization":[],"visit":[],"careTeam":[],"keepDays":0,"newPatients":false,"users":[{"issuer":"`+issuer+`","user":"b"}],"patients":["p2"]}`)
+	w.has(w.do(200, "GET", ward, ""), `"organization":[],"visit":[],"careTeam":[],"keepDays":0,"newPatients":false,"emergencyHours":0,"users":[{"issuer":"`+issuer+`","user":"b"}],"patients":["p2"]}`)
 	// Somebody who reaches everybody gains nothing from a team, and removing their entry would surprise.
 	w.do(204, "PUT", "tenants/clinic/access/user?issuer="+url.QueryEscape(issuer)+"&user=boss", `{"allPatients":true}`)
 	w.do(400, "PATCH", ward, `{"addUsers":[{"issuer":"`+issuer+`","user":"boss"}]}`)
@@ -356,7 +379,7 @@ func TestRoutes(t *testing.T) {
 	for _, r := range routes {
 		exist = append(exist, r.Pattern+" "+r.Scope)
 		method, path, _ := strings.Cut(r.Pattern, " ")
-		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0", "{webhook}", "x", "{team}", "x").Replace(path)
+		path = strings.NewReplacer("/admin/v1/", "", "{tenant}", "clinic", "{package}", "a.b@1.0.0", "{webhook}", "x", "{team}", "x", "{emergency}", "x").Replace(path)
 		for token, status := range map[string]int{
 			"":                         401,
 			w.tokenOf(w.other, Manage): 401, // a login server that is not the one for administrators

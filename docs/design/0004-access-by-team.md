@@ -1,6 +1,6 @@
 # 0004: Access by team or department
 
-- **Status:** Built, except emergency access. How to use it is in the [guide](../guide/access.md#teams-such-as-a-ward)
+- **Status:** Built. How to use it is in the [guide](../guide/access.md#teams-such-as-a-ward)
 - **Date:** 2026-12-29
 - **Scope:** Letting staff reach the patients of their ward or care team, without a list for each user
 
@@ -59,14 +59,14 @@ Today a limited user can't register a patient, because the new patient is on nob
 | Risk | Answer |
 |---|---|
 | Whoever may change a visit or a care team decides who gets access | A limited user can change only records of patients whom they reach already, so they can't let themselves in. They can let another team in, as in a real transfer. The audit shows it |
-| Staff need a patient who is in no team of theirs, in an emergency | Comes next, see below |
+| Staff need a patient who is in no team of theirs, in an emergency | [Emergency access](0006-emergency-access.md) |
 | A member registers a patient whom another team already has | They can't be told, because that would show who is a patient. The guide says to check for doubles |
 | A user in many large teams makes searches slower | A test limits how much PostgreSQL reads for teams of 50 and 1,500 patients, among many more visits that have ended |
 
 ## Decided
 
 1. **After a visit ends,** each team sets how long it still reaches the patient. It is 0 days unless set.
-2. **Emergency access** comes next, as its own piece. A user whom the tenant allows gives a reason, reaches one patient for a few hours, and the audit marks it for review.
+2. **Emergency access** is [a piece of its own](0006-emergency-access.md). A user whom the tenant allows gives a reason, reaches one patient for a few hours, and the audit marks it for review.
 3. **Reading or changing** is up to the token's scopes, as before. A separate rule for each team would be one more thing to get wrong.
 
 ## Alternatives considered
