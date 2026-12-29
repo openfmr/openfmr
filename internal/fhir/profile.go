@@ -546,7 +546,9 @@ func (c *checker) rule(p place, r profileRule) {
 	yes, known := truth(found)
 	if unsure && !(known && yes) {
 		c.add(Unchecked, p.path, "was not checked for this rule, because it needs a code list that is not in the packages in use: "+name)
-	} else if known && !yes {
+	} else if !known {
+		c.add(Unchecked, p.path, "could not be checked for this rule, because it needs a value that is missing or not exact enough: "+name)
+	} else if !yes {
 		level := Broken
 		if r.warning {
 			level = Advice
