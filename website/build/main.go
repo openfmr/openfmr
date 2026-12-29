@@ -1,4 +1,5 @@
-// Command build makes openfmr.org: the files in website, and a page for every guide in docs/guide.
+// Command build makes openfmr.org: the files in website, and a page for every
+// guide in docs/guide and every document in docs/design.
 // It is a module of its own, so that the engine does not depend on what it needs.
 //
 // Usage, from the folder website/build: go run . <empty folder for the result>
@@ -29,11 +30,44 @@ const (
 	github = "https://github.com/openfmr/openfmr/blob/main/"
 )
 
-// The guides, in the order in which to read them.
-var groups = []struct {
+// part is a part of the website whose pages are made from a folder in docs.
+type part struct {
+	Dir, Title, About string
+	Lead              string // on the overview
+	All               string // what its list of pages is called
+	Groups            []group
+}
+
+type group struct {
 	Name  string
 	Pages []*page
-}{
+}
+
+var parts = []*part{
+	{"guide", "Guides", "How to try OpenFMR, build an app on it, protect it and run it.",
+		"Follow the first three in order, and you have built a small clinic record. After that, read what you need.", "All guides", guides},
+	{"design", "How it is designed", "What we decided while building OpenFMR, why, and what we left out.",
+		"Each page explains one decision: the problem, what we chose, the risks, and why not something else. They are for people who work on OpenFMR or want to judge it. To use it, read the guides.", "All designs", designs},
+}
+
+// The documents in docs/design. File is their name there.
+var designs = []group{
+	{"The whole", []*page{
+		{Name: "engine-and-products", File: "0002-engine-and-products.md", About: "What belongs in the engine, and what is built on it."},
+		{Name: "storage-and-tenancy", File: "0001-storage-and-tenancy.md", About: "How records are stored and searched, and how organisations are kept apart."},
+		{Name: "record-model", File: "0003-record-model.md", About: "How the program holds a record in memory."},
+	}},
+	{"Who sees what", []*page{
+		{Name: "access-by-team", File: "0004-access-by-team.md", About: "How a ward reaches its patients, without a list for each user."},
+		{Name: "emergency-access", File: "0006-emergency-access.md", About: "How a user reaches one more patient when it can't wait."},
+	}},
+	{"Search", []*page{
+		{Name: "search-parameters-from-packages", File: "0005-search-parameters-from-packages.md", About: "How an organisation searches by what its country adds, without stopping the server."},
+	}},
+}
+
+// The guides, in the order in which to read them.
+var guides = []group{
 	{"Begin", []*page{
 		{Name: "start", About: "Start a server and save your first patient, in ten minutes."},
 		{Name: "records", About: "The parts of a health record, for people who are new to FHIR."},
@@ -64,9 +98,10 @@ var groups = []struct {
 
 type page struct {
 	Name, Title, About string
+	File               string // in the folder of its part; empty if it is Name.md
+	Part               *part
 	Body               template.HTML
 	Sections           []section
-	Groups             any
 	Previous, Next     *page
 }
 
@@ -101,49 +136,55 @@ func build(out string) error {
 	if err != nil {
 		return err
 	}
-	var all []*page
-	for _, g := range groups {
-		all = append(all, g.Pages...)
-	}
-	for i, p := range all {
-		var source []byte
-		if p.Name == "samples" {
-			source, err = samples()
-		} else {
-			source, err = os.ReadFile(filepath.Join(root, "docs/guide", p.Name+".md"))
-		}
-		if err != nil {
-			return err
-		}
-		if err := p.render(source); err != nil {
-			return fmt.Errorf("%s: %w", p.Name, err)
-		}
-		p.Groups = groups
-		if i > 0 {
-			p.Previous = all[i-1]
-		}
-		if i+1 < len(all) {
-			p.Next = all[i+1]
+	for _, part := range parts {
+		for _, g := range part.Groups {
+			for _, p := range g.Pages {
+				p.Part = part
+				pages[p.Source()] = p
+			}
 		}
 	}
-	urls := []string{"https://openfmr.org/", "https://openfmr.org/guide/"}
-	for _, p := range all {
-		var b bytes.Buffer
-		if err := layout.ExecuteTemplate(&b, "page.html", p); err != nil {
-			return err
-		}
-		if err := save(filepath.Join(out, "guide", p.Name, "index.html"), b.Bytes()); err != nil {
-			return err
-		}
-		urls = append(urls, "https://openfmr.org/guide/"+p.Name+"/")
+	if err := complete(); err != nil {
+		return err
 	}
-	overview := &page{Title: "Guides", About: "How to try OpenFMR, build an app on it, protect it and run it.", Groups: groups}
+	urls := []string{"https://openfmr.org/"}
 	var b bytes.Buffer
-	if err := layout.ExecuteTemplate(&b, "page.html", overview); err != nil {
-		return err
-	}
-	if err := save(filepath.Join(out, "guide/index.html"), b.Bytes()); err != nil {
-		return err
+	for _, part := range parts {
+		var all []*page
+		for _, g := range part.Groups {
+			all = append(all, g.Pages...)
+		}
+		for i, p := range all {
+			var source []byte
+			if p.Name == "samples" {
+				source, err = samples()
+			} else {
+				source, err = os.ReadFile(filepath.Join(root, p.Source()))
+			}
+			if err != nil {
+				return err
+			}
+			if err := p.render(source); err != nil {
+				return fmt.Errorf("%s: %w", p.Name, err)
+			}
+			if i > 0 {
+				p.Previous = all[i-1]
+			}
+			if i+1 < len(all) {
+				p.Next = all[i+1]
+			}
+		}
+		overview := &page{Title: part.Title, About: part.About, Part: part}
+		for _, p := range append([]*page{overview}, all...) {
+			b.Reset()
+			if err := layout.ExecuteTemplate(&b, "page.html", p); err != nil {
+				return err
+			}
+			if err := save(filepath.Join(out, part.Dir, p.Name, "index.html"), b.Bytes()); err != nil {
+				return err
+			}
+			urls = append(urls, "https://openfmr.org"+path.Clean("/"+part.Dir+"/"+p.Name)+"/")
+		}
 	}
 	b.Reset()
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n" + `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">` + "\n")
@@ -164,6 +205,16 @@ func save(file string, b []byte) error {
 	return os.WriteFile(file, b, 0o644)
 }
 
+// Source is where the page comes from in the repo.
+func (p *page) Source() string {
+	if p.File != "" {
+		return path.Join("docs", p.Part.Dir, p.File)
+	}
+	return path.Join("docs", p.Part.Dir, p.Name+".md")
+}
+
+func (p *page) URL() string { return "/" + p.Part.Dir + "/" + p.Name + "/" }
+
 // render fills in the page from Markdown. The first heading is its title.
 func (p *page) render(source []byte) error {
 	doc := markdown.Parser().Parse(text.NewReader(source))
@@ -171,7 +222,7 @@ func (p *page) render(source []byte) error {
 	if !ok || first.Level != 1 {
 		return fmt.Errorf("the first line must be the title")
 	}
-	p.Title = words(first, source)
+	p.Title = number.ReplaceAllString(words(first, source), "")
 	doc.RemoveChild(doc, first)
 	err := ast.Walk(doc, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -183,7 +234,7 @@ func (p *page) render(source []byte) error {
 				p.Sections = append(p.Sections, section{string(id.([]byte)), words(n, source)})
 			}
 		case *ast.Link:
-			n.Destination = []byte(address(string(n.Destination)))
+			n.Destination = []byte(address(path.Dir(p.Source()), string(n.Destination)))
 		}
 		return ast.WalkContinue, nil
 	})
@@ -202,6 +253,9 @@ func (p *page) render(source []byte) error {
 	return nil
 }
 
+// number is what the titles of design documents begin with.
+var number = regexp.MustCompile(`^[0-9]{4}: `)
+
 func words(n ast.Node, source []byte) string {
 	var b strings.Builder
 	_ = ast.Walk(n, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
@@ -213,8 +267,30 @@ func words(n ast.Node, source []byte) string {
 	return b.String()
 }
 
-// address turns a link that works in the repo into one that works on the website.
-func address(link string) string {
+// onlyInRepo is for people who change the code, so it has no page.
+const onlyInRepo = "docs/guide/code-tour.md"
+
+// pages are all pages, by where they come from in the repo.
+var pages = map[string]*page{}
+
+// complete makes sure that no document in docs was forgotten above.
+func complete() error {
+	for _, part := range parts {
+		files, err := filepath.Glob(filepath.Join(root, "docs", part.Dir, "*.md"))
+		if err != nil {
+			return err
+		}
+		for _, f := range files {
+			if source := path.Join("docs", part.Dir, filepath.Base(f)); pages[source] == nil && source != onlyInRepo {
+				return fmt.Errorf("%s has no page; add it in main.go", source)
+			}
+		}
+	}
+	return nil
+}
+
+// address turns a link in a file of this folder, which works in the repo, into one that works on the website.
+func address(folder, link string) string {
 	if strings.Contains(link, "://") || strings.HasPrefix(link, "#") {
 		return link
 	}
@@ -222,15 +298,11 @@ func address(link string) string {
 	if found {
 		anchor = "#" + anchor
 	}
-	name := strings.TrimSuffix(file, ".md")
-	for _, g := range groups {
-		for _, p := range g.Pages {
-			if p.Name == name {
-				return "/guide/" + name + "/" + anchor
-			}
-		}
+	file = path.Join(folder, file)
+	if p := pages[file]; p != nil {
+		return p.URL() + anchor
 	}
-	return github + path.Join("docs/guide", file) + anchor
+	return github + file + anchor
 }
 
 // samples makes a page from api/samples.json, which is tested against the server.
