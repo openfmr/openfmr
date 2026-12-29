@@ -54,7 +54,7 @@ func (s *Server) metadata(r *request) *response {
 			"operation": []any{fhir.Object{
 				"name":          "validate",
 				"definition":    "http://hl7.org/fhir/OperationDefinition/Resource-validate",
-				"documentation": "Checks against the base FHIR R4 definitions. The parameters mode and profile are not supported yet.",
+				"documentation": "Checks against the base FHIR R4 definitions and the profiles in the packages of the organisation. The parameter mode is not supported yet.",
 			}},
 		}
 		if len(links[typ]) > 0 {

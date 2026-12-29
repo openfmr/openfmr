@@ -22,24 +22,29 @@ Usage:
   openfmr package add  ips.tgz terminology.tgz              save packages from files
   openfmr package use  -slug clinic hl7.fhir.uv.ips@1.1.0   let a tenant use one, and all it depends on
   openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0   undo "use"
+  openfmr package check -slug clinic -errors refuse         do not save records that break a profile they name
+  openfmr package check -slug clinic -errors allow          save them all the same (normal)
   openfmr package list                                      show every package
   openfmr package list -slug clinic                         show those a tenant uses
 
 "add" stops when something that a package depends on is missing. With -allow-missing it goes on,
-and "list" shows what is missing. Records are not checked against packages yet.
+and "list" shows what is missing.
 `
-	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "list"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "list"}, args[0]) {
 		fmt.Fprint(out, help)
 		return errUsage
 	}
 	flags := flag.NewFlagSet("package "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
-	var slug string
+	var slug, onError string
 	var allowMissing bool
 	if args[0] == "add" {
 		flags.BoolVar(&allowMissing, "allow-missing", false, "go on without packages that these depend on")
 	} else {
 		flags.StringVar(&slug, "slug", "", "short name of the tenant")
+	}
+	if args[0] == "check" {
+		flags.StringVar(&onError, "errors", "", "refuse or allow: what to do with a record that breaks a profile")
 	}
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -59,6 +64,7 @@ and "list" shows what is missing. Records are not checked against packages yet.
 			files = append(files, f)
 		}
 	case args[0] == "list" && n == 0:
+	case args[0] == "check" && n == 0 && slug != "" && (onError == "refuse" || onError == "allow"):
 	case (args[0] == "use" || args[0] == "stop") && n == 1 && slug != "":
 		if id, err = packages.ParseID(flags.Arg(0)); err != nil {
 			return err
@@ -104,6 +110,8 @@ and "list" shows what is missing. Records are not checked against packages yet.
 		err = store.UsePackage(ctx, conn, slug, id)
 	case "stop":
 		err = store.StopPackage(ctx, conn, slug, id)
+	case "check":
+		err = store.RefuseProfileErrors(ctx, conn, slug, onError == "refuse")
 	case "list":
 		list, err := store.ListPackages(ctx, conn, slug)
 		if err != nil {

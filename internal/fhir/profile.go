@@ -68,8 +68,16 @@ type discriminator struct{ kind, path string }
 // coreRules are the names of rules that the base check covers, or that are only advice.
 var coreRules = map[string]bool{"dom-3": true, "dom-6": true, "ref-1": true}
 
-// ReadProfile reads a StructureDefinition.
-func ReadProfile(content []byte) (*Profile, error) {
+// ReadProfile reads a StructureDefinition. One that can't be used gives a profile that says so.
+func ReadProfile(content []byte) *Profile {
+	p, err := readProfile(content)
+	if err != nil {
+		return &Profile{problem: "it can't be read"}
+	}
+	return p
+}
+
+func readProfile(content []byte) (*Profile, error) {
 	o, err := Parse(content)
 	if err != nil {
 		return nil, err
@@ -260,6 +268,12 @@ func CheckProfiles(o Object, urls []string, library Library) ([]Finding, error) 
 			}
 		}
 	}
+	claims := Claims(o)
+	slices.Sort(claims)
+	if len(slices.Compact(claims)) > maxClaims {
+		c.add(Broken, typ, fmt.Sprintf("names more than %d different profiles", maxClaims))
+		return *c.findings, nil
+	}
 	c.resource(place{Item{Type: typ, Value: o}, typ}, urls)
 	if *c.steps < 0 {
 		c.add(Broken, typ, errTooComplex.Error())
@@ -318,6 +332,7 @@ type checker struct {
 const (
 	maxFindings     = 500
 	maxProfileDepth = 60
+	maxClaims       = 100 // each unknown one costs a query
 )
 
 func (c *checker) add(level Level, path, message string) {
@@ -444,12 +459,27 @@ func (c *checker) rule(p place, r profileRule) {
 		c.add(Unchecked, p.path, "was not checked for this rule, because "+r.problem+": "+name)
 		return
 	}
-	found, err := r.expression.run(&context{root: c.scope, resource: c.current, steps: c.steps}, p.Item)
+	unsure := false
+	member := func(it Item, valueSet string) []Item {
+		best := no
+		for _, code := range codings(it) {
+			best = max(best, c.inValueSet(valueSet, code, nil))
+		}
+		if best == unknown {
+			unsure = true
+			return nil
+		}
+		return yesNo(best == yes)
+	}
+	found, err := r.expression.run(&context{root: c.scope, resource: c.current, steps: c.steps, member: member}, p.Item)
 	if err != nil {
 		c.add(Broken, p.path, err.Error())
 		return
 	}
-	if yes, known := truth(found); known && !yes {
+	yes, known := truth(found)
+	if unsure && !(known && yes) {
+		c.add(Unchecked, p.path, "was not checked for this rule, because it needs a code list that is not in the packages in use: "+name)
+	} else if known && !yes {
 		level := Broken
 		if r.warning {
 			level = Advice

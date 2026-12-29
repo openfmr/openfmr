@@ -49,6 +49,10 @@ type context struct {
 	start    Item   // the value the expression started with
 	this     []Item // $this
 	steps    *int   // the work that is left
+
+	// member says whether a code is in a value set, or nothing if that is not known.
+	// It is nil outside profiles, where no rule asks for it.
+	member func(it Item, valueSet string) []Item
 }
 
 // scope holds facts about one whole resource, so that they are worked out only once.
@@ -501,7 +505,8 @@ func (p *pathParser) expect(text string) {
 // strength says which operators go first. A higher number holds its sides together more tightly.
 var strength = map[string]int{
 	"implies": 1, "or": 2, "xor": 2, "and": 3, "in": 4, "contains": 4, "=": 5, "!=": 5,
-	"<": 6, ">": 6, "<=": 6, ">=": 6, "|": 7, "is": 8, "as": 8, "&": 9, "+": 9,
+	"<": 6, ">": 6, "<=": 6, ">=": 6, "|": 7, "is": 8, "as": 8, "&": 9, "+": 9, "-": 9,
+	"*": 10, "div": 10, "mod": 10,
 }
 
 func (p *pathParser) expression(above int) node {
@@ -678,13 +683,26 @@ func binary(op string, left, right node) node {
 		if len(a) != 1 || len(b) != 1 {
 			return nil
 		}
-		if op == "+" { // the definitions only add counts
-			x, okX := isNumber(a[0].Value)
-			y, okY := isNumber(b[0].Value)
-			if !okX || !okY || !x.IsInt() || !y.IsInt() {
+		switch op {
+		case "+", "-", "*", "div", "mod": // whole numbers only, which is enough for counts and check digits
+			x, okX := smallNumber(a[0].Value)
+			y, okY := smallNumber(b[0].Value)
+			if !okX || !okY || y == 0 && (op == "div" || op == "mod") {
 				return nil
 			}
-			return number(int(x.Num().Int64() + y.Num().Int64()))
+			switch op {
+			case "+":
+				x += y
+			case "-":
+				x -= y
+			case "*":
+				x *= y
+			case "div":
+				x /= y
+			case "mod":
+				x %= y
+			}
+			return number(x)
 		}
 		order, known := compare(a[0], b[0])
 		if !known {
@@ -700,6 +718,16 @@ func binary(op string, left, right node) node {
 		}
 		return yesNo(order >= 0)
 	}
+}
+
+// smallNumber returns a whole number that is small enough to calculate with.
+func smallNumber(v any) (int, bool) {
+	n, ok := isNumber(v)
+	if !ok || !n.IsInt() || !n.Num().IsInt64() {
+		return 0, false
+	}
+	i := n.Num().Int64()
+	return int(i), i > -1<<31 && i < 1<<31
 }
 
 // logic works with three answers: yes, no, and not known, which is an empty list.
@@ -758,6 +786,7 @@ var functions = map[string][2]int{
 	"descendants": {0, 0}, "hasValue": {0, 0}, "resolve": {0, 0}, "trace": {1, 2}, "htmlChecks": {0, 0},
 	"iif": {2, 3}, "combine": {1, 1}, "intersect": {1, 1}, "startsWith": {1, 1}, "contains": {1, 1},
 	"matches": {1, 1}, "replaceMatches": {2, 2}, "substring": {1, 2}, "toInteger": {0, 0}, "toString": {0, 0},
+	"length": {0, 0}, "endsWith": {1, 1}, "single": {0, 0}, "last": {0, 0}, "distinct": {0, 0}, "extension": {1, 1}, "memberOf": {1, 1},
 }
 
 func (p *pathParser) function(name string) node {
@@ -837,6 +866,32 @@ func call(name string, c *context, focus []Item, args []node) []Item {
 		return focus[:min(1, len(focus))]
 	case "tail":
 		return focus[min(1, len(focus)):]
+	case "last":
+		return focus[max(0, len(focus)-1):]
+	case "single": // more than one is an error in FHIRPath, so nothing can be decided
+		if len(focus) != 1 {
+			return nil
+		}
+		return focus
+	case "distinct":
+		return distinct(c, focus)
+	case "extension":
+		url, ok := singleText(arg(0))
+		var found []Item
+		for _, it := range focus {
+			for _, x := range child(it, "extension") {
+				if o, _ := x.Value.(Object); ok && o["url"] == url {
+					found = append(found, x)
+				}
+			}
+		}
+		return found
+	case "memberOf":
+		url, ok := singleText(arg(0))
+		if !ok || len(focus) != 1 || c.member == nil {
+			return nil
+		}
+		return c.member(focus[0], url)
 	case "isDistinct":
 		return yesNo(len(distinct(c, focus)) == len(focus))
 	case "children":
@@ -900,6 +955,8 @@ func call(name string, c *context, focus []Item, args []node) []Item {
 	}
 	c.work(len(s))
 	switch name {
+	case "length":
+		return number(utf8.RuneCountInString(s))
 	case "toInteger":
 		n, err := strconv.ParseInt(s, 10, 32)
 		if err != nil {
@@ -931,6 +988,8 @@ func call(name string, c *context, focus []Item, args []node) []Item {
 	switch name {
 	case "startsWith":
 		return yesNo(strings.HasPrefix(s, t))
+	case "endsWith":
+		return yesNo(strings.HasSuffix(s, t))
 	case "contains":
 		return yesNo(strings.Contains(s, t))
 	case "matches": // in FHIR R4 the whole text must match

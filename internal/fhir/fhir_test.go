@@ -215,7 +215,7 @@ func TestExpressions(t *testing.T) {
 			t.Errorf("%s = %v, want %s", source, got, want)
 		}
 	}
-	for _, source := range []string{"", "a.", "a b", "(a", "a = ", "'x", "nope()", "a.where()", "a ~ b", "1 - 2", "a is cat", "$other", "a[b]"} {
+	for _, source := range []string{"", "a.", "a b", "(a", "a = ", "'x", "nope()", "a.where()", "a ~ b", "1 ~ 2", "a is cat", "$other", "a[b]"} {
 		if _, err := Compile(source); err == nil {
 			t.Errorf("%q was accepted", source)
 		}
