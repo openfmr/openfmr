@@ -70,6 +70,9 @@ type request struct {
 	action    action
 	document  store.Document // the checked body of a create or update
 	form      url.Values     // the parameters of a search
+	condition *condition     // how to find the record, if not by its id
+	changes   fhir.Patch     // the body of a patch
+	version   *int64         // the version that a patch was made for
 	newID     string         // the id for a create in a transaction, where other entries refer to it
 
 	validation validation       // what $validate works on
@@ -78,11 +81,12 @@ type request struct {
 
 // action is what the caller wants to do. It decides the permission and is written to the audit record.
 type action struct {
-	name       string
-	permission auth.Permission
-	typ, id    string // the resource type and id in the address
-	version    string // the version in the address
-	run        func(*Server, *request, *store.Tx) (*response, error)
+	name        string
+	permission  auth.Permission
+	typ, id     string // the resource type and id in the address
+	version     string // the version in the address
+	conditional bool   // the record is given by a search in the address
+	run         func(*Server, *request, *store.Tx) (*response, error)
 
 	bulk   bool // it concerns many types, so it checks the permission for each of them itself
 	stream func(*Server, http.ResponseWriter, *request) *response
@@ -158,6 +162,9 @@ func (s *Server) handle(w http.ResponseWriter, r *request) *response {
 	if err != nil {
 		return s.fail(r, err)
 	}
+	if r.action.name == "patch" {
+		return s.patch(r)
+	}
 	return s.run(r)
 }
 
@@ -173,21 +180,27 @@ func (r *request) permit() (err error) {
 }
 
 // run does what a checked request asks for, in a transaction of its own.
-func (s *Server) run(r *request) (res *response) {
-	if err := s.askAboutCodes(r, r); err != nil {
+func (s *Server) run(r *request) *response {
+	res, err := s.try(r)
+	if err != nil {
 		return s.fail(r, err)
 	}
-	err := s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) (err error) {
+	return res
+}
+
+// try is run without answering a failure, which the caller must do with fail.
+func (s *Server) try(r *request) (res *response, err error) {
+	if err := s.askAboutCodes(r, r); err != nil {
+		return nil, err
+	}
+	err = s.store.InTenant(r.Context(), r.principal.Tenant, r.principal.Caller(), func(tx *store.Tx) (err error) {
 		if res, err = r.action.run(s, r, tx); err != nil {
 			return err
 		}
 		// Same transaction: if the audit record can't be saved, the change isn't either.
 		return tx.Audit(r.Context(), auditEntry(r, "success", res))
 	})
-	if err != nil {
-		return s.fail(r, err)
-	}
-	return res
+	return res, err
 }
 
 func auditEntry(r *request, outcome string, res *response) store.AuditEntry {
@@ -293,7 +306,7 @@ func (s *Server) explain(r *request, err error) *problem {
 	}
 	var pgErr *pgconn.PgError
 	isPgErr := errors.As(err, &pgErr)
-	if r.action.name == "search" && (isPgErr && pgErr.Code == "57014" || errors.Is(err, context.DeadlineExceeded)) {
+	if (r.action.name == "search" || r.condition != nil) && (isPgErr && pgErr.Code == "57014" || errors.Is(err, context.DeadlineExceeded)) {
 		return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
 	}
 	if isPgErr {
@@ -330,7 +343,7 @@ func problemResponse(p *problem) *response {
 	}
 	body, _ := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": issues})
 	res := &response{status: p.status, body: body}
-	if p == errBusy {
+	if p == errBusy || p == errChanged {
 		res.headers = map[string]string{"Retry-After": "2"}
 	}
 	return res

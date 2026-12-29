@@ -15,15 +15,55 @@ Two people open the same patient. Both change something and save. Without protec
 
 `If-Match` is not required today, but **always send it**. It works for `DELETE` too.
 
-## See earlier versions
+## Change only a part
 
-Changing or deleting never removes the old version.
+`PATCH` changes some fields and leaves the rest, so your app doesn't have to send the whole record. The body is a [JSON Patch](https://jsonpatch.com), a list of steps:
 
 ```sh
 TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token \
   | sed 's/.*"access_token":"\([^"]*\)".*/\1/')
 FHIR=http://127.0.0.1:8080/demo/fhir
 
+curl -s -X PUT $FHIR/Patient/chandra \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","id":"chandra","name":[{"family":"Example"}]}'
+curl -s -X PATCH $FHIR/Patient/chandra \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json-patch+json" \
+  -d '[{"op":"test","path":"/name/0/family","value":"Example"},{"op":"add","path":"/active","value":true}]'
+```
+
+- The steps are `add`, `remove`, `replace`, `move`, `copy` and `test`. All of them are done, or none.
+- `test` stops with `422` if the value is not what you expect. Use it before you change item 0 of a list, because somebody may have changed the order.
+- The result is checked like any other record. FHIR allows no empty lists, so to remove the last name, remove `/name` and not `/name/0`.
+- Without `If-Match`, a change by somebody else at the same moment is kept, and your steps are applied to it.
+- It needs the permissions to read and to update.
+
+## Find the record by a search
+
+Often your app knows a patient's number, but not the id on this server. Then give a search instead of the id:
+
+```sh
+curl -s -X POST $FHIR/Patient -H "If-None-Exist: identifier=http://example.org/mrn|1001" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/fhir+json" \
+  -d '{"resourceType":"Patient","identifier":[{"system":"http://example.org/mrn","value":"1001"}]}'
+```
+
+| Request | No match | One match |
+|---|---|---|
+| `POST Patient` with `If-None-Exist: identifier=...` | Creates it: `201` | Saves nothing, and answers with the one that exists: `200` |
+| `PUT Patient?identifier=...` | Creates it: `201` | Changes it: `200` |
+| `PATCH Patient?identifier=...` | `404` | Changes it: `200` |
+| `DELETE Patient?identifier=...` | `204` | Deletes it: `204` |
+
+- **If several records match, nothing is changed** and the answer is `412`. A misspelled or missing condition is refused with `400`.
+- Requests with the same conditions wait for each other, so sending the first one twice at the same moment creates one patient. **Always write the conditions in the same way**, with the `system`. A plain `POST` does not look at all.
+- It needs the permission to search too. It only finds [records that you may see](access.md), so a caller with a list of patients gets no hint that somebody else's patient has this number.
+
+## See earlier versions
+
+Changing or deleting never removes the old version.
+
+```sh
 curl -s -X PUT $FHIR/Patient/bela \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/fhir+json" \
   -d '{"resourceType":"Patient","id":"bela","name":[{"family":"Exampel"}]}'
@@ -64,7 +104,7 @@ Errors come as an `OperationOutcome`. It can list several problems:
 | `403` | The token does not allow this | No |
 | `404` | There is no such record, or you may not see it. The answer is the same on purpose | No |
 | `410` | The record was deleted. Its history is still there | No |
-| `412` | Somebody else changed it first | Read it again first |
+| `412` | Somebody else changed it first, or a search in the address matches several records | Read it again first |
 | `413` | Larger than 2 MB | No |
 | `422` | The record breaks a FHIR rule, or refers to a patient that does not exist | No, correct it |
 | `500` | Something is wrong on the server | No. Report it, with the request id |
@@ -74,7 +114,7 @@ Every answer has the header `X-Request-Id`. Write it into your own log. The serv
 
 ## Sending again without saving twice
 
-If the connection breaks, you may not know whether a `POST` was saved. Sending it again could create a second record. To avoid this, let your app make the id, for example a UUID, and use `PUT /Observation/{id}`. Repeating it only adds a version. Callers who are [limited to some patients](access.md) can't choose ids, so they should search first.
+If the connection breaks, you may not know whether a `POST` was saved. Sending it again could create a second record. To avoid this, use `If-None-Exist` with an `identifier` that your app gives to each record. Or let your app make the id, for example a UUID, and use `PUT /Observation/{id}`. Repeating it only adds a version. Callers who are [limited to some patients](access.md) can't choose ids, but can use `If-None-Exist`.
 
 ## All requests and answers
 

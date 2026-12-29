@@ -89,10 +89,28 @@ curl -s http://127.0.0.1:8080/demo/fhir \
 
 Entries of a batch can't refer to each other by `urn:uuid:`.
 
+## If the patient may exist already
+
+An entry can [find its record by a search](changes.md#find-the-record-by-a-search), with `ifNoneExist` or an address such as `Patient?identifier=1001`. If the patient exists, nothing is created, and all other entries refer to the existing one:
+
+```json
+{
+  "fullUrl": "urn:uuid:11111111-1111-4111-8111-111111111111",
+  "request": { "method": "POST", "url": "Patient", "ifNoneExist": "identifier=http://example.org/mrn|1001" },
+  "resource": { "resourceType": "Patient", "identifier": [{ "system": "http://example.org/mrn", "value": "1001" }] }
+}
+```
+
+A reference can be a search too, such as `"subject": {"reference": "Patient?identifier=http://example.org/mrn|1001"}`. It must find exactly one record.
+
+- The searches see what was saved before the transaction, not what its other entries save. Two entries can't have the same conditions.
+- If another request saves a matching record at the same moment, the answer is `503`, and nothing is saved. Send it again.
+- Searches in references work only in a `transaction`, not in a `batch`.
+
 ## Limits and permissions
 
 - At most 500 entries and 2 MB in one Bundle. For more, [import a file](bulk.md).
 - A transaction can change each record only once.
 - Every entry needs its own [permission](login.md), and reaches only the [patients that the caller may see](access.md). There is no way around either with a Bundle.
 - The audit has a record for the Bundle and one for each entry, with the same request id.
-- Not supported yet: `ifNoneExist` (create only if nothing is found), `PATCH`, and references that search, such as `Patient?identifier=1001`.
+- Not supported yet: `PATCH` inside a Bundle.

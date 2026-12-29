@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/openfmr/openfmr/internal/auth"
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/search"
 	"github.com/openfmr/openfmr/internal/store"
@@ -17,6 +19,18 @@ import (
 func (s *Server) create(r *request, tx *store.Tx) (*response, error) {
 	if err := followsProfiles(r, tx); err != nil {
 		return nil, err
+	}
+	if err := r.match(tx); err != nil {
+		return nil, err
+	}
+	if r.condition != nil && r.condition.id != "" { // it exists already, so nothing is saved
+		record, err := tx.Read(r.Context(), r.action.typ, r.condition.id)
+		if err != nil {
+			return nil, err
+		}
+		res := &response{status: http.StatusOK, body: record.Content, record: &record, about: s.about(r, record.Content),
+			headers: map[string]string{"Location": location(r, record)}}
+		return minimal(r, res), nil
 	}
 	record, err := tx.Create(r.Context(), r.action.typ, r.newID, r.document)
 	if err != nil {
@@ -29,6 +43,34 @@ func (s *Server) update(r *request, tx *store.Tx) (*response, error) {
 	want, err := ifMatch(r)
 	if err != nil {
 		return nil, err
+	}
+	if r.version != nil {
+		want = r.version
+	}
+	if r.condition != nil && r.action.name == "update" {
+		if err := r.match(tx); err != nil {
+			return nil, err
+		}
+		given, _ := r.document.Object["id"].(string)
+		if r.condition.id == "" && given == "" {
+			if want != nil {
+				return nil, store.ErrVersionConflict
+			}
+			if err := followsProfiles(r, tx); err != nil {
+				return nil, err
+			}
+			record, err := tx.Create(r.Context(), r.action.typ, r.newID, r.document)
+			if err != nil {
+				return nil, err
+			}
+			return saved(r, record, true), nil
+		}
+		if r.action.id = cmp.Or(r.condition.id, given); given == "" {
+			r.document.Object["id"] = r.action.id
+		}
+		if given != "" && given != r.action.id {
+			return nil, badRequest("invalid", "the id in the body is not the id of the record that matches")
+		}
 	}
 	if r.document.Object["id"] != r.action.id {
 		return nil, &problem{http.StatusBadRequest, "invalid", "the id in the body must match the id in the address", nil}
@@ -49,9 +91,17 @@ func saved(r *request, record store.Record, created bool) *response {
 	if created {
 		res.status = http.StatusCreated
 		res.headers = map[string]string{
-			"Location": fmt.Sprintf("%s/%s/%s/_history/%d", r.base, record.Type, record.ID, record.Version),
+			"Location": location(r, record),
 		}
 	}
+	return minimal(r, res)
+}
+
+func location(r *request, record store.Record) string {
+	return fmt.Sprintf("%s/%s/%s/_history/%d", r.base, record.Type, record.ID, record.Version)
+}
+
+func minimal(r *request, res *response) *response {
 	if strings.Contains(r.Header.Get("Prefer"), "return=minimal") {
 		res.body = nil
 	}
@@ -62,6 +112,14 @@ func (s *Server) delete(r *request, tx *store.Tx) (*response, error) {
 	want, err := ifMatch(r)
 	if err != nil {
 		return nil, err
+	}
+	if r.condition != nil {
+		if err := r.match(tx); err != nil {
+			return nil, err
+		}
+		if r.action.id = r.condition.id; r.action.id == "" { // nothing to delete, which is what the caller wants
+			return &response{status: http.StatusNoContent}, nil
+		}
 	}
 	before, err := tx.Read(r.Context(), r.action.typ, r.action.id)
 	if err != nil && !errors.Is(err, store.ErrDeleted) && !errors.Is(err, store.ErrNotFound) {
@@ -201,6 +259,25 @@ func readRequest(r *request) (err error) {
 		r.form, err = readForm(r)
 		return err
 	}
+	if r.action.conditional || r.action.name == "create" {
+		if err := r.readCondition(); err != nil {
+			return err
+		}
+	}
+	if r.action.name == "patch" {
+		// The answer is the whole record, not only what the caller sent.
+		if !r.principal.Can(auth.Read, r.action.typ) {
+			return errForbidden
+		}
+		b, err := readBody(r)
+		if err != nil {
+			return err
+		}
+		if r.changes, err = fhir.ReadPatch(b); err != nil {
+			return badRequest("structure", err.Error())
+		}
+		return nil
+	}
 	if r.Method != "POST" && r.Method != "PUT" {
 		return nil
 	}
@@ -241,11 +318,13 @@ func readObject(r *request) (fhir.Object, error) {
 	return o, nil
 }
 
+var errTooLarge = &problem{http.StatusRequestEntityTooLarge, "too-long", "the body is larger than 2 MB", nil}
+
 func readBody(r *request) ([]byte, error) {
 	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
 	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
-		return nil, &problem{http.StatusRequestEntityTooLarge, "too-long", "the body is larger than 2 MB", nil}
+		return nil, errTooLarge
 	} else if err != nil {
 		return nil, &problem{http.StatusBadRequest, "incomplete", "the body could not be read", nil}
 	}
