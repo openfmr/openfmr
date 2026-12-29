@@ -44,9 +44,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose up -d --build
       - run: timeout 60 sh -c 'until curl -sf http://127.0.0.1:8080/readyz; do sleep 1; done'
+      - run: scripts/test-guides.sh
       - run: examples/run.sh
       - if: failure()
         run: docker compose logs
+
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Build it, and check its links
+        working-directory: website/build
+        run: go vet . && go run . "$RUNNER_TEMP/site"
 
   # Warns when a pull request makes something clearly slower or heavier. It never fails for that,
   # because times on shared machines vary.

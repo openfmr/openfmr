@@ -1,4 +1,4 @@
-@font-face{font-family:Figtree;src:url(fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
+@font-face{font-family:Figtree;src:url(/fonts/figtree.woff2) format("woff2");font-weight:300 900;font-display:swap}
 :root{color-scheme:light;--deep:#0a3d45;--deeper:#062c33;--teal:#2a8f86;--mint:#9fd8cf;--red:#b91419;--ink:#10292d;--soft:#4a6266;--line:#d3dfdf}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth;scroll-padding-top:24px}
@@ -53,7 +53,7 @@ pre i{font-style:normal;color:var(--mint)}
 .path p{color:var(--soft);margin-top:6px;font-size:16px}
 
 .not{background:var(--red);color:#fff;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr);gap:clamp(28px,5vw,72px)}
-.not ul{margin:0;padding-left:1.1em;display:grid;gap:10px;font-size:19px}
+.not ol{margin:0;padding-left:1.1em;display:grid;gap:10px;font-size:19px}
 .not p{margin-top:16px;color:#ffe3e1;max-width:34em}
 .not a:focus-visible{outline-color:#fff}
 
@@ -62,7 +62,45 @@ footer p{max-width:62em}
 footer p+p{margin-top:12px}
 footer a{display:inline-block;padding:10px 0;margin-right:24px;color:#fff}
 
+.steps p{margin-top:14px}
+.skip{position:absolute;left:-999px}.skip:focus{left:20px;top:8px;background:#fff;padding:8px 12px;z-index:1}
+nav [aria-current]{text-decoration:underline;text-decoration-color:var(--red);text-decoration-thickness:3px;text-underline-offset:8px}
+.guide{display:grid;grid-template-columns:240px minmax(0,1fr);gap:clamp(32px,5vw,72px);padding:clamp(24px,4vw,48px) max(5vw,20px,calc(50vw - 600px)) 80px;border-top:1px solid var(--line)}
+.contents{grid-area:1/1;display:block;padding:0;font-size:16px;align-self:start;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}
+.contents h2{font-size:15px;letter-spacing:0;color:var(--soft);margin:22px 0 2px}
+.contents h2:first-child{margin-top:0}
+.contents ul{list-style:none;padding:0}
+.contents a{display:block;min-height:0;padding:6px 0 6px 12px;border-left:3px solid var(--line);line-height:1.35}
+.contents a[aria-current]{border-color:var(--red);font-weight:700;text-decoration:none}
+.guide main{grid-area:1/2;max-width:760px}
+.guide h1{font-size:clamp(32px,4vw,46px)}
+.guide main h2{font-size:27px;margin:52px 0 0}
+.guide main h3{margin-top:32px}
+.guide main>p,.guide main>ul,.guide main>ol,.guide main>pre,.guide main>.table,.guide main>blockquote{margin:16px 0 0}
+.guide .about{font-size:20px;color:var(--soft);line-height:1.45}
+.guide li{margin-top:6px}.guide main ul,.guide main ol{padding-left:1.3em}
+.guide :not(pre)>code{background:#e4f1ef;border-radius:5px;padding:2px 5px;overflow-wrap:anywhere}
+.guide blockquote{background:#fdeceb;border-radius:10px;padding:14px 18px}.guide blockquote p{margin:0}
+.table{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;vertical-align:top;padding:10px 16px 10px 0;border-bottom:1px solid var(--line)}
+td:first-child code{white-space:nowrap}
+.sections{margin-top:24px;border:1px solid var(--line);border-radius:10px;padding:10px 18px}
+.sections summary{cursor:pointer;font-weight:700;min-height:28px}
+.turn{display:flex;gap:16px;justify-content:space-between;flex-wrap:wrap;margin-top:64px!important;border-top:1px solid var(--line);padding-top:20px}
+.turn a{font-weight:700;font-size:19px;text-decoration:none}.turn a:hover{text-decoration:underline}
+.turn span{display:block;font-size:15px;font-weight:400;color:var(--soft)}.turn .next{margin-left:auto;text-align:right}
+.overview{border-top:1px solid var(--line)}
+.overview section{display:grid;grid-template-columns:240px minmax(0,1fr);gap:8px clamp(32px,5vw,72px);margin-top:56px}
+.overview h2{font-size:24px}
+.overview ul{list-style:none;padding:0;display:grid;gap:22px}
+.overview li a{font-size:20px;font-weight:700}.overview li p{color:var(--soft);margin-top:2px}
+
 @media(max-width:860px){
+ .guide,.overview section{grid-template-columns:minmax(0,1fr)}
+ .guide main,.contents{grid-area:auto}
+ .contents{position:static;max-height:none;border-top:1px solid var(--line);padding-top:24px}
+ .contents a{padding-block:10px}
  .hero,.try,.not{grid-template-columns:minmax(0,1fr)}
  .hero svg{width:100%;max-width:520px;margin-inline:auto}
  .path{grid-template-columns:minmax(0,1fr)}

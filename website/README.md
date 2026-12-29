@@ -1,7 +1,18 @@
 # openfmr.org
 
-A static page: no build step, no JavaScript, and nothing loaded from other companies. To see it, open `index.html`.
+Static pages without JavaScript, and nothing loaded from other companies.
 
-To publish, upload everything here except this file to `public_html` on the web host, with cPanel's File Manager or SFTP (the host does not allow SSH commands). Send `index.html` last. Leave the host's own files there, such as `.htaccess`, alone. The host can keep showing the old page for a minute or so. After changing `style.css`, raise the number in `style.css?v=2` in `index.html`, so browsers load the new one.
+- `index.html` is the home page.
+- The pages under `/guide/` are made from [docs/guide](../docs/guide) and [api/samples.json](../api/samples.json), so each guide is written only once. `build/main.go` has their order; add a new guide there.
 
-Keep the claims true: when a feature is finished, move it out of "What is not ready". The typeface is Figtree, under the licence in `fonts/OFL.txt`.
+To see it all:
+
+```sh
+cd website/build
+go run . /tmp/openfmr-site
+cd /tmp/openfmr-site && python3 -m http.server 8000
+```
+
+This also checks every link. To publish what is on `main`: `website/publish.sh`. The host can keep showing old pages for a minute or so. After changing `style.css`, raise the number in `style.css?v=3` in `index.html` and `build/page.html`, so that browsers load the new one.
+
+Keep the claims true: when a feature is finished, update `index.html` and `docs/guide/scope.md`. The typeface is Figtree, under the licence in `fonts/OFL.txt`.
