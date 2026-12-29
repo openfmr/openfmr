@@ -2,7 +2,7 @@
 
 In ten minutes you will have your own FHIR server, with one patient saved and found again. You need only [Docker](https://docs.docker.com/get-started/get-docker/) and a terminal. On Windows, use the terminal of [WSL](https://learn.microsoft.com/windows/wsl/install).
 
-> **Use made-up data only.** OpenFMR is in early development and not ready for real patients.
+> **Use made-up data only.** This is a practice server, and anyone on your computer can log in.
 
 ## 1. Start the server
 
