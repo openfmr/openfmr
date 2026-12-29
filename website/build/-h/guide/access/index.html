@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Limiting who sees which patients | OpenFMR</title>
+<meta name="description" content="Limit people and apps to certain patients.">
+<link rel="canonical" href="https://openfmr.org/guide/access/">
+<meta property="og:title" content="Limiting who sees which patients | OpenFMR">
+<meta property="og:description" content="Limit people and apps to certain patients.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>Limiting who sees which patients</h1>
+<p class="about">Limit people and apps to certain patients.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#which-patients-a-token-reaches">Which patients a token reaches</a></li><li><a href="#give-a-user-a-list-of-patients">Give a user a list of patients</a></li><li><a href="#apps-for-one-patient">Apps for one patient</a></li><li><a href="#what-limited-callers-see">What limited callers see</a></li></ul></details>
+<p>Two things decide what a request may do:</p>
+<ul>
+<li><strong>The scopes in the token</strong> say what may be done with which type of record, such as reading observations.</li>
+<li><strong>The rules here</strong> say whose records.</li>
+</ul>
+<p>Without a rule, nobody gets in.</p>
+<h2 id="which-patients-a-token-reaches">Which patients a token reaches</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>The token has</th>
+<th>It reaches</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>system/</code> scopes only</td>
+<td>Every patient in the tenant</td>
+</tr>
+<tr>
+<td>Any <code>user/</code> scope</td>
+<td>The patients that the tenant listed for this user. Without a list, none</td>
+</tr>
+<tr>
+<td>Any <code>patient/</code> scope</td>
+<td>Only the patient named in the token</td>
+</tr>
+</tbody>
+</table></div>
+<p>The narrowest scope decides for the whole token. A token with both <code>patient/</code> and <code>system/</code> scopes only reaches its one patient.</p>
+<p><strong>A list always counts</strong>, whatever the scopes are. So you can also list the patients of an app with <code>system/</code> scopes, and a user with a list can't get around it with a <code>patient/</code> scope for somebody else.</p>
+<h2 id="give-a-user-a-list-of-patients">Give a user a list of patients</h2>
+<pre tabindex="0"><code class="language-sh">openfmr access set    -slug clinic -issuer https://login.example.org -user 42 -patients p1,p2
+openfmr access add    -slug clinic -issuer https://login.example.org -user 42 -patients p3
+openfmr access remove -slug clinic -issuer https://login.example.org -user 42 -patients p1
+openfmr access show   -slug clinic -issuer https://login.example.org -user 42
+</code></pre>
+<ul>
+<li><code>-user</code> is the <code>sub</code> claim in the user's tokens. The audit record of any request they made shows it as <code>subject</code>. Some login servers, such as Entra ID, give the same person a different <code>sub</code> in each app.</li>
+<li><code>-patients</code> takes the ids of the Patient records.</li>
+<li><code>set</code> replaces the whole list. <code>-patients &quot;&quot;</code> leaves the user with no patients, which blocks them.</li>
+<li><code>set ... -all-patients</code> lets this user reach everybody.</li>
+<li>Changes count from the next request, and each one is saved in the audit.</li>
+<li>These commands need the owner's database address, like <code>openfmr tenant</code>.</li>
+</ul>
+<p>If <strong>all</strong> staff may see all patients, say so once for the login server, and list only the exceptions:</p>
+<pre tabindex="0"><code class="language-sh">openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr -users all
+</code></pre>
+<p>Change it back with <code>-users listed</code>. Login servers added before OpenFMR had these rules keep <code>all</code>.</p>
+<h2 id="apps-for-one-patient">Apps for one patient</h2>
+<p>Your login server must put the patient's id in the <strong>access token</strong>, in a claim called <code>patient</code>: <code>&quot;patient&quot;: &quot;p1&quot;</code>. If it uses another name, tell OpenFMR:</p>
+<pre tabindex="0"><code class="language-sh">openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr -patient-claim https://example.org/patient
+</code></pre>
+<ul>
+<li>The claim must hold one plain id. If it is missing or anything else, the request is refused.</li>
+<li>OpenFMR trusts the login server to choose the right patient. Set up your login server so that people can't choose it themselves.</li>
+</ul>
+<p>Try it with the development server:</p>
+<pre tabindex="0"><code class="language-sh">curl -X POST http://127.0.0.1:8080/dev/token -d scope=&quot;patient/*.cruds&quot; -d patient=THE-PATIENT-ID
+</code></pre>
+<h2 id="what-limited-callers-see">What limited callers see</h2>
+<p>&quot;Limited&quot; means everybody who does not reach every patient.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Record</th>
+<th>Read and search</th>
+<th>Create, change, delete</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Belongs only to their patients</td>
+<td>Yes</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Belongs to their patient <strong>and</strong> to another one</td>
+<td>No</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Practitioner, PractitionerRole, Organization, OrganizationAffiliation, Location, HealthcareService, Medication, MedicationKnowledge, Substance, Questionnaire, ValueSet, CodeSystem, ConceptMap</td>
+<td>Yes</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Any other record that belongs to no patient, such as an Observation about a group, a Task or a Device</td>
+<td>No</td>
+<td>No</td>
+</tr>
+</tbody>
+</table></div>
+<p>The scopes must allow it too. For example, the names of doctors need <code>patient/Practitioner.r</code>.</p>
+<p>Which patients a record belongs to follows from its content, such as the <code>subject</code> of an observation. FHIR <a href="https://hl7.org/fhir/R4/compartmentdefinition-patient.html">defines this for each type</a>.</p>
+<ul>
+<li><strong>A record they may not see looks exactly like one that does not exist</strong>: <code>404</code>, or missing from the results, the total and the included records. Searching through links does not use it either.</li>
+<li><strong>History</strong> shows only the versions that belonged to their patients. If the record now belongs to somebody else, all of it is hidden.</li>
+<li><strong>They can't choose the id of a new record.</strong> <code>PUT</code> only changes records that exist; use <code>POST</code> to create one. Otherwise the answer would show which ids are in use.</li>
+<li><strong>They can't create a Patient</strong>, because a new patient is on nobody's list.</li>
+<li><strong>They can only refer to their own patients.</strong> Another patient gives the same error as one that does not exist.</li>
+<li>The audit marks it as <code>denied</code> when somebody asks for a record that is hidden from them.</li>
+</ul>
+<p>A record may still mention another patient, for example &quot;see also Patient/p2&quot;. Its reader sees that id, but can't open the record behind it.</p>
+
+<p class="turn"><a href="/guide/login/"><span>Before</span>Login and permissions</a><a class="next" href="/guide/server/"><span>Next</span>Run it on a server</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/" aria-current="page">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/access.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

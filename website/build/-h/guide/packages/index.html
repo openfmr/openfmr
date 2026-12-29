@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FHIR packages | OpenFMR</title>
+<meta name="description" content="Load the profiles and code lists of your country.">
+<link rel="canonical" href="https://openfmr.org/guide/packages/">
+<meta property="og:title" content="FHIR packages | OpenFMR">
+<meta property="og:description" content="Load the profiles and code lists of your country.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>FHIR packages</h1>
+<p class="about">Load the profiles and code lists of your country.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#add-packages">Add packages</a></li><li><a href="#choose-what-a-tenant-uses">Choose what a tenant uses</a></li><li><a href="#refuse-records-that-break-a-profile">Refuse records that break a profile</a></li><li><a href="#what-is-kept">What is kept</a></li></ul></details>
+<p>Countries and organisations publish their profiles, extensions and code lists as <strong>FHIR packages</strong>: files that end in <code>.tgz</code>. OpenFMR has no country built in. You add the packages you need, and choose which tenant uses them.</p>
+<p><a href="/guide/validation/#national-profiles">Checks against profiles</a> explains what happens to your records then.</p>
+<h2 id="add-packages">Add packages</h2>
+<p>Download the files, for example from <a href="https://packages.fhir.org">packages.fhir.org</a> or from the site of the guide you follow. Many guides offer theirs as <code>package.tgz</code>. OpenFMR never downloads anything itself, so this also works without internet access.</p>
+<pre tabindex="0"><code class="language-sh">curl -o ips.tgz         https://packages.fhir.org/hl7.fhir.uv.ips/1.1.0
+curl -o terminology.tgz https://packages.fhir.org/hl7.terminology.r4/5.0.0
+curl -o dicom.tgz       https://packages.fhir.org/fhir.dicom/2022.4.20221006
+
+openfmr package add ips.tgz terminology.tgz dicom.tgz
+</code></pre>
+<ul>
+<li><strong>Either all of them are saved, or none.</strong> FHIR R4 itself is built in.</li>
+<li>If a package depends on one that is not there, the command names it and stops. With <code>-allow-missing</code> it goes on, and <code>openfmr package list</code> shows what is missing. When you add it later, it is linked by itself.</li>
+<li>Only packages for FHIR R4 can be added. Some R4 packages depend on one for R5; those need <code>-allow-missing</code>.</li>
+<li>A version never changes. Adding the same file again does nothing, and a different file with the same name and version is refused.</li>
+<li>Several versions of a package can be there at once.</li>
+</ul>
+<h3 id="on-the-practice-server">On the practice server</h3>
+<p>With <code>docker compose up</code> running, use these from the folder <code>openfmr</code>, after downloading the files into it. This loads the rules of the United States and shows what they find:</p>
+<pre tabindex="0"><code class="language-sh">curl -o us.tgz    https://packages.fhir.org/hl7.fhir.us.core/6.1.0
+curl -o terms.tgz https://packages.fhir.org/hl7.terminology.r4/5.0.0
+
+docker compose run --rm -v &quot;$PWD:/files&quot; openfmr package add -allow-missing /files/us.tgz /files/terms.tgz
+docker compose exec openfmr /openfmr package use -slug demo hl7.fhir.us.core@6.1.0
+
+curl -X POST 'http://127.0.0.1:8080/demo/fhir/Patient/$validate' \
+  -H &quot;Authorization: Bearer $TOKEN&quot; -H &quot;Content-Type: application/fhir+json&quot; -d '{
+  &quot;resourceType&quot;: &quot;Patient&quot;,
+  &quot;meta&quot;: { &quot;profile&quot;: [&quot;http://hl7.org/fhir/us/core/StructureDefinition/us-core-patient&quot;] },
+  &quot;name&quot;: [{ &quot;family&quot;: &quot;Example&quot; }]
+}'
+</code></pre>
+<p>The answer says that <code>Patient.identifier</code> and <code>Patient.gender</code> are required by the profile.</p>
+<h2 id="choose-what-a-tenant-uses">Choose what a tenant uses</h2>
+<pre tabindex="0"><code class="language-sh">openfmr package use  -slug clinic hl7.fhir.uv.ips@1.1.0
+openfmr package list -slug clinic
+openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0
+</code></pre>
+<ul>
+<li>The tenant also gets everything the package depends on.</li>
+<li>A tenant can't see packages that only others use. PostgreSQL enforces this.</li>
+<li>A change works at once, without a restart. Records that are already saved are not checked again.</li>
+<li>Each change is saved in the tenant's audit.</li>
+<li>These commands need the owner's database address, like <code>openfmr tenant</code>.</li>
+</ul>
+<h2 id="refuse-records-that-break-a-profile">Refuse records that break a profile</h2>
+<p>Normally, a record that breaks a profile is still saved, because choosing a package must not stop a system that works. When your apps are ready, refuse such records:</p>
+<pre tabindex="0"><code class="language-sh">openfmr package check -slug clinic -errors refuse
+</code></pre>
+<ul>
+<li>This is about the profiles that a record <a href="/guide/validation/#national-profiles">names itself</a>, in <code>meta.profile</code>. A record that names none is saved as before.</li>
+<li>What can't be checked is no reason to refuse a record, for example a code from SNOMED CT, or a profile that is in none of your packages.</li>
+<li><code>-errors allow</code> goes back.</li>
+</ul>
+<h2 id="what-is-kept">What is kept</h2>
+<p>Structure definitions (profiles and extensions), value sets and code systems, as they were published. Everything else is left out, such as examples and search parameters. If a file can't be used, <code>add</code> says which and why.</p>
+<p>Large code systems such as SNOMED CT, LOINC and ICD are usually not in packages.</p>
+
+<p class="turn"><a href="/guide/backup/"><span>Before</span>Backup, export and restore</a><a class="next" href="/guide/scope/"><span>Next</span>What is ready, what comes next, and what we leave out</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/" aria-current="page">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/packages.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

@@ -4,7 +4,7 @@ OpenFMR is an **engine**: it stores, checks, finds and protects health records. 
 
 ## Ready
 
-Saving, changing and deleting records with every version kept; [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request; [loading national packages](packages.md).
+Saving, changing and deleting records with every version kept; [several changes in one request](transactions.md); [search](search.md); [checks against FHIR's own rules and national profiles](validation.md); [login and permissions](login.md); [limits on who sees which patients](access.md); separate organisations; an audit of every request, kept as long as you choose; [backup, and export and restore of one organisation](backup.md); [loading national packages](packages.md).
 
 ## Needed, and being built
 
@@ -12,7 +12,7 @@ An engine for real patients is not complete without these. We build them in this
 
 | | What it brings | Until then |
 |---|---|---|
-| 1 | **Backup, export and import**, also for one organisation alone, and audit retention | PostgreSQL's own tools |
+| 1 | **Bulk import and export in FHIR's own format**, to move records from and to other systems | [Several records in one request](transactions.md) |
 | 2 | **Managing organisations, logins and access over the web** (an API), also by care team or department | Commands on the server |
 | 3 | **Notifications** to your program when a record changes | Ask again regularly |
 | 4 | **Connection to a terminology server**, to check codes from SNOMED CT, LOINC or ICD | Such codes are stored, but not checked |

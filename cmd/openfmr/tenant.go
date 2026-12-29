@@ -15,12 +15,17 @@ func runTenant(ctx context.Context, args []string, out io.Writer) error {
 	const help = `Usage:
   openfmr tenant create -slug clinic -name "City Clinic"
   openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
+  openfmr tenant export     -slug clinic -file clinic.export     save everything about a tenant in a new file
+  openfmr tenant restore    -file clinic.export [-slug clinic2]  make a new tenant from such a file
 
 Options of add-issuer. Adding the same issuer again changes only what you name:
   -users listed          its users reach only the patients that "openfmr access" gives them (normal)
   -users all             its users reach every patient, unless "openfmr access" says otherwise
   -patient-claim name    the token claim that holds the patient id for patient/ scopes (normal: patient)
 `
+	if len(args) > 0 && (args[0] == "export" || args[0] == "restore") {
+		return runTenantFile(ctx, args, out)
+	}
 	if len(args) == 0 || (args[0] != "create" && args[0] != "add-issuer") {
 		fmt.Fprint(out, help)
 		return errUsage

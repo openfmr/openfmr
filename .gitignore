@@ -5,3 +5,6 @@
 .env
 .DS_Store
 /.keys/
+# Exports and backups hold patient data
+*.export
+*.backup

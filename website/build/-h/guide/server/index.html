@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Run it on a server | OpenFMR</title>
+<meta name="description" content="Install, update and look after OpenFMR.">
+<link rel="canonical" href="https://openfmr.org/guide/server/">
+<meta property="og:title" content="Run it on a server | OpenFMR">
+<meta property="og:description" content="Install, update and look after OpenFMR.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>Run it on a server</h1>
+<p class="about">Install, update and look after OpenFMR.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#what-you-need">What you need</a></li><li><a href="#settings">Settings</a></li><li><a href="#install">Install</a></li><li><a href="#update">Update</a></li><li><a href="#look-after-it">Look after it</a></li></ul></details>
+<p>This is for the person who installs and looks after OpenFMR.</p>
+<blockquote>
+<p><strong>Not for real patients yet.</strong> Load tests and an outside security review are still missing. See <a href="/guide/scope/">what is ready</a>.</p>
+</blockquote>
+<h2 id="what-you-need">What you need</h2>
+<ul>
+<li>OpenFMR: the container image <code>ghcr.io/openfmr/openfmr:v0.1.0-alpha.1</code>, for Intel, AMD and ARM. Or build the program with Go: <code>go build ./cmd/openfmr</code></li>
+<li>PostgreSQL 16 or newer</li>
+<li>A login server that follows <a href="/guide/login/">OpenID Connect</a></li>
+<li>A web server in front that adds HTTPS, such as Caddy, nginx or Traefik</li>
+</ul>
+<h2 id="settings">Settings</h2>
+<p>All of them are environment variables.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Variable</th>
+<th>Used by</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OPENFMR_DATABASE_URL</code></td>
+<td><code>serve</code>, first <code>migrate</code></td>
+<td>Database address for the role <code>openfmr_app</code></td>
+</tr>
+<tr>
+<td><code>OPENFMR_OWNER_DATABASE_URL</code></td>
+<td><code>migrate</code>, <code>tenant</code>, <code>access</code>, <code>package</code>, <code>audit</code></td>
+<td>Database address for the role <code>openfmr_owner</code></td>
+</tr>
+<tr>
+<td><code>OPENFMR_ADMIN_DATABASE_URL</code></td>
+<td>first <code>migrate</code> only</td>
+<td>PostgreSQL superuser; creates the two roles and the database</td>
+</tr>
+<tr>
+<td><code>OPENFMR_PUBLIC_URL</code></td>
+<td><code>serve</code>, <code>migrate</code>, <code>tenant export</code>, <code>tenant restore</code></td>
+<td>The address that clients use, such as <code>https://fhir.example.org</code></td>
+</tr>
+<tr>
+<td><code>OPENFMR_LISTEN</code></td>
+<td><code>serve</code></td>
+<td>Where to listen; <code>127.0.0.1:8080</code> if not set</td>
+</tr>
+</tbody>
+</table></div>
+<p>You choose the two passwords. Write them into the addresses, and the first <code>migrate</code> creates the roles with them:</p>
+<pre tabindex="0"><code class="language-sh">export OPENFMR_ADMIN_DATABASE_URL='postgres://postgres:ADMIN-PASSWORD@db.example.org/postgres'
+export OPENFMR_OWNER_DATABASE_URL='postgres://openfmr_owner:OWNER-PASSWORD@db.example.org/openfmr'
+export OPENFMR_DATABASE_URL='postgres://openfmr_app:APP-PASSWORD@db.example.org/openfmr'
+export OPENFMR_PUBLIC_URL='https://fhir.example.org'
+</code></pre>
+<h2 id="install">Install</h2>
+<pre tabindex="0"><code class="language-sh">openfmr migrate
+openfmr tenant create -slug clinic -name &quot;City Clinic&quot;
+openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
+openfmr serve
+</code></pre>
+<p>With the container image, <code>openfmr</code> stands for this. The names without a value are passed on from your settings:</p>
+<pre tabindex="0"><code class="language-sh">docker run --rm -e OPENFMR_DATABASE_URL -e OPENFMR_OWNER_DATABASE_URL -e OPENFMR_ADMIN_DATABASE_URL -e OPENFMR_PUBLIC_URL \
+  ghcr.io/openfmr/openfmr:v0.1.0-alpha.1 migrate
+</code></pre>
+<p><code>serve</code> needs only two of them. It also has to listen outside the container:</p>
+<pre tabindex="0"><code class="language-sh">docker run -d --name openfmr --restart unless-stopped -p 127.0.0.1:8080:8080 \
+  -e OPENFMR_DATABASE_URL -e OPENFMR_PUBLIC_URL -e OPENFMR_LISTEN=:8080 \
+  ghcr.io/openfmr/openfmr:v0.1.0-alpha.1 serve
+</code></pre>
+<p>Clients then use <code>https://fhir.example.org/clinic/fhir</code>.</p>
+<ul>
+<li>A <strong>tenant</strong> is an organisation whose data nobody else may see. The departments of one hospital are not tenants.</li>
+<li>Users of a new login server reach <strong>no patients</strong> until you <a href="/guide/access/">say which</a>. If they may all see every patient, add <code>-users all</code> to the third command.</li>
+<li>Give <code>serve</code> only <code>OPENFMR_DATABASE_URL</code>, never the address of the owner or superuser. It refuses to start with a role that could get past the protection between tenants.</li>
+<li>OpenFMR itself speaks plain HTTP. <strong>Never open its port to a network without HTTPS in front.</strong> Audit records show the address of that web server as the source.</li>
+</ul>
+<h2 id="update">Update</h2>
+<ol>
+<li>Make a <a href="/guide/backup/">backup</a> of the database.</li>
+<li>Stop the server.</li>
+<li>Run <code>openfmr migrate</code> with the new version. It may index existing records again for search.</li>
+<li>Start the new version.</li>
+</ol>
+<p>An older version refuses to start with a newer database. To go back, restore the backup.</p>
+<h2 id="look-after-it">Look after it</h2>
+<ul>
+<li><strong>Every day,</strong> make a <a href="/guide/backup/">backup</a>. If you chose how long to keep the audit, also run <code>openfmr audit clean</code>.</li>
+<li><strong>Once a year at least,</strong> run <code>openfmr migrate</code>, because it also prepares the monthly audit tables.</li>
+<li><strong>Health checks:</strong> <code>/livez</code> says that the program runs, and <code>/readyz</code> that it reaches the database.</li>
+<li><strong>Logs</strong> are lines of JSON on standard error. They contain no tokens and no records.</li>
+<li><strong>The audit</strong> is in the database tables <code>audit_event</code> and <code>audit_patient</code>. It says who looked at which patient, so protect it like the records.</li>
+</ul>
+<p>OpenFMR itself needs little: <a href="https://github.com/openfmr/openfmr/blob/main/docs/benchmark.md">our test</a> ran it with 1 CPU, and it used at most 33 MB of memory. Plan the server for PostgreSQL.</p>
+
+<p class="turn"><a href="/guide/access/"><span>Before</span>Limiting who sees which patients</a><a class="next" href="/guide/backup/"><span>Next</span>Backup, export and restore</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/" aria-current="page">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/server.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

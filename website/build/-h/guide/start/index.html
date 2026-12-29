@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Start here | OpenFMR</title>
+<meta name="description" content="Start a server and save your first patient, in ten minutes.">
+<link rel="canonical" href="https://openfmr.org/guide/start/">
+<meta property="og:title" content="Start here | OpenFMR">
+<meta property="og:description" content="Start a server and save your first patient, in ten minutes.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>Start here</h1>
+<p class="about">Start a server and save your first patient, in ten minutes.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#1-start-the-server">1. Start the server</a></li><li><a href="#2-get-a-token">2. Get a token</a></li><li><a href="#3-save-a-patient">3. Save a patient</a></li><li><a href="#4-find-the-patient-again">4. Find the patient again</a></li><li><a href="#if-something-goes-wrong">If something goes wrong</a></li><li><a href="#where-to-go-next">Where to go next</a></li></ul></details>
+<p>In ten minutes you will have your own FHIR server, with one patient saved and found again. You need only <a href="https://docs.docker.com/get-started/get-docker/">Docker</a> and a terminal. On Windows, use the terminal of <a href="https://learn.microsoft.com/windows/wsl/install">WSL</a>.</p>
+<blockquote>
+<p><strong>Use made-up data only.</strong> OpenFMR is in early development and not ready for real patients.</p>
+</blockquote>
+<h2 id="1-start-the-server">1. Start the server</h2>
+<pre tabindex="0"><code class="language-sh">git clone https://github.com/openfmr/openfmr.git
+cd openfmr
+docker compose up
+</code></pre>
+<p>The first time takes a few minutes. It is ready when it says <code>listening</code>. Leave this terminal open, and use a second one for the rest.</p>
+<p>You now have:</p>
+<div class="table" tabindex="0"><table>
+<tbody>
+<tr>
+<td>A FHIR server</td>
+<td><code>http://127.0.0.1:8080/demo/fhir</code></td>
+</tr>
+<tr>
+<td>A practice organisation, called a <strong>tenant</strong></td>
+<td><code>demo</code>, which is why the address contains it</td>
+</tr>
+<tr>
+<td>A practice login</td>
+<td>Gives a token to anyone on your computer. A real server uses <a href="/guide/login/">your own login</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="2-get-a-token">2. Get a token</h2>
+<p>Every request must say who is asking. A <strong>token</strong> does that. This one works for 8 hours:</p>
+<pre tabindex="0"><code class="language-sh">TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token \
+  | sed 's/.*&quot;access_token&quot;:&quot;\([^&quot;]*\)&quot;.*/\1/')
+</code></pre>
+<p>If you open a new terminal or restart the server, do this again.</p>
+<h2 id="3-save-a-patient">3. Save a patient</h2>
+<pre tabindex="0"><code class="language-sh">curl -i http://127.0.0.1:8080/demo/fhir/Patient \
+  -H &quot;Authorization: Bearer $TOKEN&quot; \
+  -H &quot;Content-Type: application/fhir+json&quot; \
+  -d '{&quot;resourceType&quot;:&quot;Patient&quot;,&quot;name&quot;:[{&quot;family&quot;:&quot;Example&quot;,&quot;given&quot;:[&quot;Asha&quot;]}],&quot;birthDate&quot;:&quot;1984-05-06&quot;}'
+</code></pre>
+<p>The answer starts with <code>201 Created</code>. The record comes back with an <code>id</code>, which the server chose, and <code>&quot;versionId&quot;:&quot;1&quot;</code>.</p>
+<h2 id="4-find-the-patient-again">4. Find the patient again</h2>
+<pre tabindex="0"><code class="language-sh">curl &quot;http://127.0.0.1:8080/demo/fhir/Patient?name=exam&quot; -H &quot;Authorization: Bearer $TOKEN&quot;
+</code></pre>
+<p><code>name=exam</code> finds names that start with &quot;exam&quot;. The answer is a list, which FHIR calls a <strong>Bundle</strong>, with your patient in <code>entry</code>.</p>
+<h2 id="if-something-goes-wrong">If something goes wrong</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>You see</th>
+<th>Do this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>port is already allocated</code></td>
+<td>Choose another port: <code>OPENFMR_PORT=8090 docker compose up</code>, and use it in the addresses</td>
+</tr>
+<tr>
+<td><code>401</code> and &quot;a valid access token is required&quot;</td>
+<td>Get a new token, as in step 2</td>
+</tr>
+<tr>
+<td><code>422</code></td>
+<td>The record breaks a FHIR rule. The answer says which, and where</td>
+</tr>
+<tr>
+<td><code>Connection refused</code></td>
+<td>The server is not ready yet, or has stopped. Look at the first terminal</td>
+</tr>
+</tbody>
+</table></div>
+<p>To stop, press Ctrl+C. Your data stays. To delete it all: <code>docker compose down -v</code></p>
+<h2 id="where-to-go-next">Where to go next</h2>
+<ol>
+<li><a href="/guide/records/">How records fit together</a>, if FHIR is new to you</li>
+<li><a href="/guide/visit/">Build a patient visit</a>, a complete example from registration to prescription</li>
+<li>The same small app in <a href="https://github.com/openfmr/openfmr/blob/main/examples">Python, JavaScript, Java, C#, PHP, Go and curl</a></li>
+</ol>
+
+<p class="turn"><a class="next" href="/guide/records/"><span>Next</span>How records fit together</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/" aria-current="page">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/start.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

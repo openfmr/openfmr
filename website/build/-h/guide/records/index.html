@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How records fit together | OpenFMR</title>
+<meta name="description" content="The parts of a health record, for people who are new to FHIR.">
+<link rel="canonical" href="https://openfmr.org/guide/records/">
+<meta property="og:title" content="How records fit together | OpenFMR">
+<meta property="og:description" content="The parts of a health record, for people who are new to FHIR.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>How records fit together</h1>
+<p class="about">The parts of a health record, for people who are new to FHIR.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#everything-is-a-record-of-some-type">Everything is a record of some type</a></li><li><a href="#records-point-to-each-other">Records point to each other</a></li><li><a href="#codes-say-what-something-means">Codes say what something means</a></li><li><a href="#four-things-you-can-do-with-a-record">Four things you can do with a record</a></li></ul></details>
+<p>FHIR is the open standard for health records. If you are new to it, this page is all you need to start.</p>
+<h2 id="everything-is-a-record-of-some-type">Everything is a record of some type</h2>
+<p>FHIR calls them <strong>resources</strong>. Each is a piece of JSON that says its type. These are the ones most systems use:</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Type</th>
+<th>What it holds</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Patient</code></td>
+<td>A person who gets care</td>
+<td>Asha Example, born 1984</td>
+</tr>
+<tr>
+<td><code>Practitioner</code></td>
+<td>A person who gives care</td>
+<td>Dr Rai</td>
+</tr>
+<tr>
+<td><code>Appointment</code></td>
+<td>A planned meeting</td>
+<td>Tuesday at 10:00</td>
+</tr>
+<tr>
+<td><code>Encounter</code></td>
+<td>A visit that happens or happened</td>
+<td>Asha saw Dr Rai today</td>
+</tr>
+<tr>
+<td><code>Observation</code></td>
+<td>One thing measured or noticed</td>
+<td>Temperature 38.4 °C</td>
+</tr>
+<tr>
+<td><code>Condition</code></td>
+<td>A problem or diagnosis</td>
+<td>Sore throat</td>
+</tr>
+<tr>
+<td><code>AllergyIntolerance</code></td>
+<td>What the patient must not get</td>
+<td>Penicillin</td>
+</tr>
+<tr>
+<td><code>MedicationRequest</code></td>
+<td>A prescription</td>
+<td>Paracetamol, 3 times a day</td>
+</tr>
+<tr>
+<td><code>ServiceRequest</code></td>
+<td>An order for a test or treatment</td>
+<td>Blood count</td>
+</tr>
+<tr>
+<td><code>DiagnosticReport</code></td>
+<td>The result of a test, with its Observations</td>
+<td>Blood count of 3 May</td>
+</tr>
+</tbody>
+</table></div>
+<p>HL7 has the <a href="https://hl7.org/fhir/R4/resourcelist.html">full list</a>, with every element of each type.</p>
+<h2 id="records-point-to-each-other">Records point to each other</h2>
+<p>A record does not contain the patient. It <strong>refers</strong> to them, by type and id:</p>
+<pre tabindex="0"><code class="language-json">{
+  &quot;resourceType&quot;: &quot;Observation&quot;,
+  &quot;status&quot;: &quot;final&quot;,
+  &quot;code&quot;: { &quot;text&quot;: &quot;Body temperature&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;encounter&quot;: { &quot;reference&quot;: &quot;Encounter/visit-1&quot; }
+}
+</code></pre>
+<ul>
+<li><code>subject</code> says whose temperature it is, and <code>encounter</code> in which visit it was measured.</li>
+<li>The patient must be saved first. Otherwise OpenFMR refuses the record.</li>
+<li>These links also decide <a href="/guide/access/">who may see the record</a>.</li>
+</ul>
+<h2 id="codes-say-what-something-means">Codes say what something means</h2>
+<p>&quot;Temperature&quot;, &quot;Temp.&quot; and &quot;तापक्रम&quot; are the same thing. A <strong>code</strong> makes that clear to every program:</p>
+<pre tabindex="0"><code class="language-json">{ &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;8310-5&quot; }], &quot;text&quot;: &quot;Body temperature&quot; }
+</code></pre>
+<p><code>system</code> names the list that the code comes from. <code>text</code> is for people. Common lists are LOINC for measurements and tests, SNOMED CT and ICD for diagnoses, and UCUM for units. Which ones you should use depends on your country. Some need a licence.</p>
+<h2 id="four-things-you-can-do-with-a-record">Four things you can do with a record</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>To</th>
+<th>Send</th>
+<th>Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Create</td>
+<td><code>POST /{type}</code></td>
+<td><code>POST /Patient</code>. The server chooses the id</td>
+</tr>
+<tr>
+<td>Read</td>
+<td><code>GET /{type}/{id}</code></td>
+<td><code>GET /Patient/asha</code></td>
+</tr>
+<tr>
+<td>Change</td>
+<td><code>PUT /{type}/{id}</code> with the <strong>whole</strong> record</td>
+<td><code>PUT /Patient/asha</code></td>
+</tr>
+<tr>
+<td>Delete</td>
+<td><code>DELETE /{type}/{id}</code></td>
+<td><code>DELETE /Patient/asha</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><code>PUT</code> with an id that is not in use creates the record under that id. Nothing is ever lost: <a href="/guide/changes/#see-earlier-versions">every version is kept</a>.</p>
+<p>To find records without knowing their id, use <a href="/guide/search/">search</a>.</p>
+<p>Next: <a href="/guide/visit/">Build a patient visit</a></p>
+
+<p class="turn"><a href="/guide/start/"><span>Before</span>Start here</a><a class="next" href="/guide/visit/"><span>Next</span>Build a patient visit</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/" aria-current="page">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/records.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

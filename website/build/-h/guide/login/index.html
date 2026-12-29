@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Login and permissions | OpenFMR</title>
+<meta name="description" content="Connect your login server, and choose what each token allows.">
+<link rel="canonical" href="https://openfmr.org/guide/login/">
+<meta property="og:title" content="Login and permissions | OpenFMR">
+<meta property="og:description" content="Connect your login server, and choose what each token allows.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>Login and permissions</h1>
+<p class="about">Connect your login server, and choose what each token allows.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#what-the-token-must-contain">What the token must contain</a></li><li><a href="#scopes-what-a-token-allows">Scopes: what a token allows</a></li><li><a href="#try-it">Try it</a></li><li><a href="#connect-your-own-login-server">Connect your own login server</a></li><li><a href="#when-it-does-not-work">When it does not work</a></li></ul></details>
+<p>OpenFMR has no users or passwords of its own. People and apps log in at <strong>your login server</strong>, and OpenFMR checks the token that it gives them. Any server that follows OpenID Connect works, such as Keycloak, Entra ID, Okta or Auth0.</p>
+<pre tabindex="0"><code class="language-text">Person or app  →  logs in at your login server  →  gets a token
+Your app       →  sends the token to OpenFMR    →  gets the records it may see
+</code></pre>
+<p>For practice, <code>openfmr dev</code> and <code>docker compose up</code> have a login that gives a token to anyone on your computer.</p>
+<h2 id="what-the-token-must-contain">What the token must contain</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Claim</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>iss</code></td>
+<td>The address of the login server. It must be registered for the tenant</td>
+</tr>
+<tr>
+<td><code>aud</code></td>
+<td>The audience that you registered, such as <code>openfmr</code></td>
+</tr>
+<tr>
+<td><code>sub</code></td>
+<td>Who it is. It never changes for the same person</td>
+</tr>
+<tr>
+<td><code>exp</code></td>
+<td>When it ends. Keep it short, such as 5 to 15 minutes</td>
+</tr>
+<tr>
+<td><code>scope</code> or <code>scp</code></td>
+<td>What it allows, as below</td>
+</tr>
+<tr>
+<td><code>patient</code></td>
+<td>Only for <code>patient/</code> scopes: the id of the one patient</td>
+</tr>
+</tbody>
+</table></div>
+<p>It must be a signed token (a JWT), with a signature that the login server publishes the keys for.</p>
+<h2 id="scopes-what-a-token-allows">Scopes: what a token allows</h2>
+<p>Scopes follow <a href="https://hl7.org/fhir/smart-app-launch/">SMART on FHIR</a>. Each has three parts: <code>user/Patient.rs</code></p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Part</th>
+<th>Choices</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Whose records</td>
+<td><code>patient/</code>: one patient. <code>user/</code>: those the user may see. <code>system/</code>: all, for programs without a user</td>
+</tr>
+<tr>
+<td>Which type</td>
+<td>One, such as <code>Observation</code>, or <code>*</code> for all</td>
+</tr>
+<tr>
+<td>What</td>
+<td><code>c</code> create, <code>r</code> read, <code>u</code> update, <code>d</code> delete, <code>s</code> search, in this order. The older <code>.read</code>, <code>.write</code> and <code>.*</code> work too</td>
+</tr>
+</tbody>
+</table></div>
+<p>Examples for a clinic:</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Who</th>
+<th>Scopes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Receptionist</td>
+<td><code>user/Patient.crus user/Appointment.cruds user/Practitioner.rs</code></td>
+</tr>
+<tr>
+<td>Nurse</td>
+<td><code>user/Patient.rs user/Encounter.rs user/Observation.crus user/AllergyIntolerance.crus</code></td>
+</tr>
+<tr>
+<td>Doctor</td>
+<td><code>user/*.crus</code></td>
+</tr>
+<tr>
+<td>A patient's own app</td>
+<td><code>patient/*.rs</code></td>
+</tr>
+<tr>
+<td>A laboratory system that sends results</td>
+<td><code>system/Observation.c system/DiagnosticReport.c</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Scopes with a filter, such as <code>Observation.rs?category=laboratory</code>, are not supported and <strong>allow nothing</strong>.</p>
+<h2 id="try-it">Try it</h2>
+<p>A token that may only read and search patients:</p>
+<pre tabindex="0"><code class="language-sh">READER=$(curl -s -X POST http://127.0.0.1:8080/dev/token -d scope=&quot;system/Patient.rs&quot; \
+  | sed 's/.*&quot;access_token&quot;:&quot;\([^&quot;]*\)&quot;.*/\1/')
+
+curl -s &quot;http://127.0.0.1:8080/demo/fhir/Patient?_count=1&quot; -H &quot;Authorization: Bearer $READER&quot;
+</code></pre>
+<p>That works. Saving with the same token is refused with <code>403</code>:</p>
+<pre tabindex="0"><code class="language-sh">curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8080/demo/fhir/Patient \
+  -H &quot;Authorization: Bearer $READER&quot; -H &quot;Content-Type: application/fhir+json&quot; -d '{&quot;resourceType&quot;:&quot;Patient&quot;}'
+</code></pre>
+<h2 id="connect-your-own-login-server">Connect your own login server</h2>
+<p>On a <a href="/guide/server/">real server</a>, register it for each tenant:</p>
+<pre tabindex="0"><code class="language-sh">openfmr tenant add-issuer -slug clinic -issuer https://login.example.org -audience openfmr
+</code></pre>
+<ul>
+<li><code>-issuer</code> must be exactly the <code>iss</code> in the tokens.</li>
+<li>OpenFMR reads <code>https://login.example.org/.well-known/openid-configuration</code> to find the keys, so it must be able to reach that address.</li>
+<li>A tenant can have several login servers, and a login server can serve several tenants.</li>
+</ul>
+<p><strong>Scopes are not enough for people.</strong> With <code>user/</code> scopes, OpenFMR also asks which patients this person may see, and the answer is none until you say so. <a href="/guide/access/">Limit who sees which patients</a> explains how.</p>
+<h2 id="when-it-does-not-work">When it does not work</h2>
+<p>A refused token always gives the same <code>401</code>, so that nobody can learn from it. The reason is in the server's log, next to <code>login failed</code>:</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>The log says</th>
+<th>Do this</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>issuer is not registered for this tenant</code></td>
+<td>Compare <code>iss</code> in the token with <code>-issuer</code>, also the <code>/</code> at the end, and check the tenant in the address</td>
+</tr>
+<tr>
+<td><code>expected audience ...</code></td>
+<td>Set the audience in the login server, or register the one it uses</td>
+</tr>
+<tr>
+<td><code>token is expired</code></td>
+<td>Get a new one, and check the clocks of both servers</td>
+</tr>
+<tr>
+<td><code>login check unavailable</code></td>
+<td>OpenFMR can't reach the login server. Callers get <code>503</code></td>
+</tr>
+</tbody>
+</table></div>
+
+<p class="turn"><a href="/guide/samples/"><span>Before</span>Requests and answers</a><a class="next" href="/guide/access/"><span>Next</span>Limiting who sees which patients</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/" aria-current="page">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/login.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

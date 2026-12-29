@@ -2,7 +2,7 @@
 
 This is for the person who installs and looks after OpenFMR.
 
-> **Not for real patients yet.** Backup tools, audit retention and a security review are still missing. See [what is ready](scope.md).
+> **Not for real patients yet.** Load tests and an outside security review are still missing. See [what is ready](scope.md).
 
 ## What you need
 
@@ -18,9 +18,9 @@ All of them are environment variables.
 | Variable | Used by | Meaning |
 |---|---|---|
 | `OPENFMR_DATABASE_URL` | `serve`, first `migrate` | Database address for the role `openfmr_app` |
-| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package` | Database address for the role `openfmr_owner` |
+| `OPENFMR_OWNER_DATABASE_URL` | `migrate`, `tenant`, `access`, `package`, `audit` | Database address for the role `openfmr_owner` |
 | `OPENFMR_ADMIN_DATABASE_URL` | first `migrate` only | PostgreSQL superuser; creates the two roles and the database |
-| `OPENFMR_PUBLIC_URL` | `serve`, `migrate` | The address that clients use, such as `https://fhir.example.org` |
+| `OPENFMR_PUBLIC_URL` | `serve`, `migrate`, `tenant export`, `tenant restore` | The address that clients use, such as `https://fhir.example.org` |
 | `OPENFMR_LISTEN` | `serve` | Where to listen; `127.0.0.1:8080` if not set |
 
 You choose the two passwords. Write them into the addresses, and the first `migrate` creates the roles with them:
@@ -65,7 +65,7 @@ Clients then use `https://fhir.example.org/clinic/fhir`.
 
 ## Update
 
-1. Make a backup of the database.
+1. Make a [backup](backup.md) of the database.
 2. Stop the server.
 3. Run `openfmr migrate` with the new version. It may index existing records again for search.
 4. Start the new version.
@@ -74,7 +74,7 @@ An older version refuses to start with a newer database. To go back, restore the
 
 ## Look after it
 
-- **Backups:** use PostgreSQL's own tools, such as `pg_dump`, with a role that has `BYPASSRLS`. Otherwise it stops or leaves out records. Try restoring one.
+- **Every day,** make a [backup](backup.md). If you chose how long to keep the audit, also run `openfmr audit clean`.
 - **Once a year at least,** run `openfmr migrate`, because it also prepares the monthly audit tables.
 - **Health checks:** `/livez` says that the program runs, and `/readyz` that it reaches the database.
 - **Logs** are lines of JSON on standard error. They contain no tokens and no records.

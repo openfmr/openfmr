@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Build a patient visit | OpenFMR</title>
+<meta name="description" content="A complete example: register, examine, diagnose, prescribe, and read it all back.">
+<link rel="canonical" href="https://openfmr.org/guide/visit/">
+<meta property="og:title" content="Build a patient visit | OpenFMR">
+<meta property="og:description" content="A complete example: register, examine, diagnose, prescribe, and read it all back.">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="true">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+
+<div class="guide">
+<main id="text">
+<h1>Build a patient visit</h1>
+<p class="about">A complete example: register, examine, diagnose, prescribe, and read it all back.</p>
+<details class="sections"><summary>On this page</summary><ul><li><a href="#prepare-the-terminal">Prepare the terminal</a></li><li><a href="#1-register-the-patient">1. Register the patient</a></li><li><a href="#2-start-the-visit">2. Start the visit</a></li><li><a href="#3-allergies-and-measurements">3. Allergies and measurements</a></li><li><a href="#4-diagnosis-and-prescription">4. Diagnosis and prescription</a></li><li><a href="#5-end-the-visit">5. End the visit</a></li><li><a href="#6-open-the-file-again">6. Open the file again</a></li><li><a href="#the-same-in-python">The same in Python</a></li><li><a href="#what-to-know-before-you-build-an-app-on-this">What to know before you build an app on this</a></li></ul></details>
+<p>A patient comes to a clinic with a fever. You will register them, record the visit, and read everything back, as a clinic app does. It takes about 15 minutes. <a href="/guide/start/">Start the server</a> first.</p>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Step</th>
+<th>What happens in the clinic</th>
+<th>Record</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>The receptionist registers the patient</td>
+<td><code>Patient</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>The doctor starts the visit</td>
+<td><code>Practitioner</code>, <code>Encounter</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td>The nurse asks about allergies and measures</td>
+<td><code>AllergyIntolerance</code>, <code>Observation</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td>The doctor makes a diagnosis and prescribes</td>
+<td><code>Condition</code>, <code>MedicationRequest</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td>The visit ends</td>
+<td><code>Encounter</code>, changed</td>
+</tr>
+<tr>
+<td>6</td>
+<td>Next time, somebody opens the file</td>
+<td>Search</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="prepare-the-terminal">Prepare the terminal</h2>
+<p>This makes a short command, <code>fhir</code>, so that the steps show only what matters:</p>
+<pre tabindex="0"><code class="language-sh">TOKEN=$(curl -s -X POST http://127.0.0.1:8080/dev/token \
+  | sed 's/.*&quot;access_token&quot;:&quot;\([^&quot;]*\)&quot;.*/\1/')
+
+fhir() { # method, address, then more curl options
+  curl -sS -X &quot;$1&quot; &quot;http://127.0.0.1:8080/demo/fhir/$2&quot; \
+    -H &quot;Authorization: Bearer $TOKEN&quot; -H &quot;Content-Type: application/fhir+json&quot; &quot;${@:3}&quot;
+  echo
+}
+</code></pre>
+<p>The steps use <code>PUT</code> with ids that are easy to read, such as <code>asha</code>. A real app usually uses <code>POST</code> and lets the server choose.</p>
+<h2 id="1-register-the-patient">1. Register the patient</h2>
+<p>First look whether they are already there, by the number on their card:</p>
+<pre tabindex="0"><code class="language-sh">fhir GET &quot;Patient?identifier=https://clinic.example.org/card|1001&quot;
+</code></pre>
+<p>The answer has no <code>entry</code>, so nobody was found. Save them:</p>
+<pre tabindex="0"><code class="language-sh">fhir PUT Patient/asha -d '{
+  &quot;resourceType&quot;: &quot;Patient&quot;,
+  &quot;id&quot;: &quot;asha&quot;,
+  &quot;identifier&quot;: [{ &quot;system&quot;: &quot;https://clinic.example.org/card&quot;, &quot;value&quot;: &quot;1001&quot; }],
+  &quot;name&quot;: [{ &quot;family&quot;: &quot;Example&quot;, &quot;given&quot;: [&quot;Asha&quot;] }],
+  &quot;gender&quot;: &quot;female&quot;,
+  &quot;birthDate&quot;: &quot;1984-05-06&quot;,
+  &quot;telecom&quot;: [{ &quot;system&quot;: &quot;phone&quot;, &quot;value&quot;: &quot;+000 555 0100&quot; }]
+}'
+</code></pre>
+<p><code>identifier</code> is for numbers from the real world, such as a card or a national id. <code>system</code> says whose number it is. The <code>id</code> is only for the server.</p>
+<h2 id="2-start-the-visit">2. Start the visit</h2>
+<p>The doctor is saved once, and used in many visits:</p>
+<pre tabindex="0"><code class="language-sh">fhir PUT Practitioner/dr-rai -d '{
+  &quot;resourceType&quot;: &quot;Practitioner&quot;,
+  &quot;id&quot;: &quot;dr-rai&quot;,
+  &quot;name&quot;: [{ &quot;family&quot;: &quot;Rai&quot;, &quot;given&quot;: [&quot;Maya&quot;] }]
+}'
+
+fhir PUT Encounter/visit-1 -d '{
+  &quot;resourceType&quot;: &quot;Encounter&quot;,
+  &quot;id&quot;: &quot;visit-1&quot;,
+  &quot;status&quot;: &quot;in-progress&quot;,
+  &quot;class&quot;: { &quot;system&quot;: &quot;http://terminology.hl7.org/CodeSystem/v3-ActCode&quot;, &quot;code&quot;: &quot;AMB&quot;, &quot;display&quot;: &quot;ambulatory&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;participant&quot;: [{ &quot;individual&quot;: { &quot;reference&quot;: &quot;Practitioner/dr-rai&quot; } }],
+  &quot;period&quot;: { &quot;start&quot;: &quot;2026-03-02T10:00:00Z&quot; }
+}'
+</code></pre>
+<p><code>in-progress</code> means that the visit is going on. <code>AMB</code> means that the patient does not stay overnight.</p>
+<h2 id="3-allergies-and-measurements">3. Allergies and measurements</h2>
+<pre tabindex="0"><code class="language-sh">fhir PUT AllergyIntolerance/asha-penicillin -d '{
+  &quot;resourceType&quot;: &quot;AllergyIntolerance&quot;,
+  &quot;id&quot;: &quot;asha-penicillin&quot;,
+  &quot;clinicalStatus&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical&quot;, &quot;code&quot;: &quot;active&quot; }] },
+  &quot;criticality&quot;: &quot;high&quot;,
+  &quot;code&quot;: { &quot;text&quot;: &quot;Penicillin&quot; },
+  &quot;patient&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; }
+}'
+
+fhir PUT Observation/visit-1-temperature -d '{
+  &quot;resourceType&quot;: &quot;Observation&quot;,
+  &quot;id&quot;: &quot;visit-1-temperature&quot;,
+  &quot;status&quot;: &quot;final&quot;,
+  &quot;code&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;8310-5&quot; }], &quot;text&quot;: &quot;Body temperature&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;encounter&quot;: { &quot;reference&quot;: &quot;Encounter/visit-1&quot; },
+  &quot;effectiveDateTime&quot;: &quot;2026-03-02T10:05:00Z&quot;,
+  &quot;valueQuantity&quot;: { &quot;value&quot;: 38.4, &quot;unit&quot;: &quot;°C&quot;, &quot;system&quot;: &quot;http://unitsofmeasure.org&quot;, &quot;code&quot;: &quot;Cel&quot; }
+}'
+</code></pre>
+<p>Blood pressure is one measurement with two numbers, so they go into one Observation, as its <code>component</code>:</p>
+<pre tabindex="0"><code class="language-sh">fhir PUT Observation/visit-1-pressure -d '{
+  &quot;resourceType&quot;: &quot;Observation&quot;,
+  &quot;id&quot;: &quot;visit-1-pressure&quot;,
+  &quot;status&quot;: &quot;final&quot;,
+  &quot;code&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;85354-9&quot; }], &quot;text&quot;: &quot;Blood pressure&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;encounter&quot;: { &quot;reference&quot;: &quot;Encounter/visit-1&quot; },
+  &quot;effectiveDateTime&quot;: &quot;2026-03-02T10:06:00Z&quot;,
+  &quot;component&quot;: [
+    { &quot;code&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;8480-6&quot; }], &quot;text&quot;: &quot;Systolic&quot; },
+      &quot;valueQuantity&quot;: { &quot;value&quot;: 124, &quot;unit&quot;: &quot;mmHg&quot;, &quot;system&quot;: &quot;http://unitsofmeasure.org&quot;, &quot;code&quot;: &quot;mm[Hg]&quot; } },
+    { &quot;code&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;8462-4&quot; }], &quot;text&quot;: &quot;Diastolic&quot; },
+      &quot;valueQuantity&quot;: { &quot;value&quot;: 82, &quot;unit&quot;: &quot;mmHg&quot;, &quot;system&quot;: &quot;http://unitsofmeasure.org&quot;, &quot;code&quot;: &quot;mm[Hg]&quot; } }
+  ]
+}'
+</code></pre>
+<h2 id="4-diagnosis-and-prescription">4. Diagnosis and prescription</h2>
+<p>Before prescribing, an app should show the allergies:</p>
+<pre tabindex="0"><code class="language-sh">fhir GET &quot;AllergyIntolerance?patient=asha&quot;
+</code></pre>
+<p>OpenFMR stores allergies and prescriptions. <strong>It does not warn when they don't fit together.</strong> That is the task of your app.</p>
+<pre tabindex="0"><code class="language-sh">fhir PUT Condition/visit-1-throat -d '{
+  &quot;resourceType&quot;: &quot;Condition&quot;,
+  &quot;id&quot;: &quot;visit-1-throat&quot;,
+  &quot;clinicalStatus&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://terminology.hl7.org/CodeSystem/condition-clinical&quot;, &quot;code&quot;: &quot;active&quot; }] },
+  &quot;code&quot;: { &quot;coding&quot;: [{ &quot;system&quot;: &quot;http://hl7.org/fhir/sid/icd-10&quot;, &quot;code&quot;: &quot;J02.9&quot; }], &quot;text&quot;: &quot;Sore throat&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;encounter&quot;: { &quot;reference&quot;: &quot;Encounter/visit-1&quot; }
+}'
+
+fhir PUT MedicationRequest/visit-1-paracetamol -d '{
+  &quot;resourceType&quot;: &quot;MedicationRequest&quot;,
+  &quot;id&quot;: &quot;visit-1-paracetamol&quot;,
+  &quot;status&quot;: &quot;active&quot;,
+  &quot;intent&quot;: &quot;order&quot;,
+  &quot;medicationCodeableConcept&quot;: { &quot;text&quot;: &quot;Paracetamol 500 mg tablet&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;encounter&quot;: { &quot;reference&quot;: &quot;Encounter/visit-1&quot; },
+  &quot;authoredOn&quot;: &quot;2026-03-02T10:15:00Z&quot;,
+  &quot;requester&quot;: { &quot;reference&quot;: &quot;Practitioner/dr-rai&quot; },
+  &quot;dosageInstruction&quot;: [{ &quot;text&quot;: &quot;1 tablet, 3 times a day, for 3 days&quot; }]
+}'
+</code></pre>
+<h2 id="5-end-the-visit">5. End the visit</h2>
+<p>A change sends the <strong>whole</strong> record again. <code>If-Match</code> says which version you read, so that you can't overwrite what somebody else changed meanwhile:</p>
+<pre tabindex="0"><code class="language-sh">fhir PUT Encounter/visit-1 -H 'If-Match: W/&quot;1&quot;' -d '{
+  &quot;resourceType&quot;: &quot;Encounter&quot;,
+  &quot;id&quot;: &quot;visit-1&quot;,
+  &quot;status&quot;: &quot;finished&quot;,
+  &quot;class&quot;: { &quot;system&quot;: &quot;http://terminology.hl7.org/CodeSystem/v3-ActCode&quot;, &quot;code&quot;: &quot;AMB&quot;, &quot;display&quot;: &quot;ambulatory&quot; },
+  &quot;subject&quot;: { &quot;reference&quot;: &quot;Patient/asha&quot; },
+  &quot;participant&quot;: [{ &quot;individual&quot;: { &quot;reference&quot;: &quot;Practitioner/dr-rai&quot; } }],
+  &quot;period&quot;: { &quot;start&quot;: &quot;2026-03-02T10:00:00Z&quot;, &quot;end&quot;: &quot;2026-03-02T10:20:00Z&quot; }
+}'
+</code></pre>
+<p>The answer has <code>&quot;versionId&quot;:&quot;2&quot;</code>. Send it once more, and you get the error <code>412</code>, because version 1 is no longer the current one. <a href="/guide/changes/">More about safe changes</a>.</p>
+<h2 id="6-open-the-file-again">6. Open the file again</h2>
+<p>The whole visit, with the patient, in <strong>one</strong> request:</p>
+<pre tabindex="0"><code class="language-sh">fhir GET &quot;Encounter?_id=visit-1&amp;_include=Encounter:subject&amp;_revinclude=Observation:encounter&amp;_revinclude=Condition:encounter&amp;_revinclude=MedicationRequest:encounter&quot;
+</code></pre>
+<ul>
+<li><code>_include</code> adds records that the visit points to: the patient.</li>
+<li><code>_revinclude</code> adds records that point to the visit: measurements, diagnosis and prescription.</li>
+<li>In the answer, <code>search.mode</code> is <code>match</code> for the visit and <code>include</code> for the others.</li>
+</ul>
+<p>More questions that a clinic asks:</p>
+<pre tabindex="0"><code class="language-sh"># All visits of this patient, newest first
+fhir GET &quot;Encounter?patient=asha&amp;_sort=-date&quot;
+
+# Every patient with a temperature above 38 °C in March 2026
+fhir GET &quot;Observation?code-value-quantity=http://loinc.org|8310-5\$gt38&amp;date=2026-03&amp;_include=Observation:subject&quot;
+
+# Everybody whom Dr Rai saw
+fhir GET &quot;Encounter?participant:Practitioner.name=rai&amp;_include=Encounter:subject&quot;
+</code></pre>
+<h2 id="the-same-in-python">The same in Python</h2>
+<p>This saves a visit and reads it back. It needs only Python 3, with nothing to install:</p>
+<pre tabindex="0"><code class="language-python">import json, urllib.request
+
+BASE = &quot;http://127.0.0.1:8080&quot;
+login = urllib.request.Request(BASE + &quot;/dev/token&quot;, method=&quot;POST&quot;)
+TOKEN = json.load(urllib.request.urlopen(login))[&quot;access_token&quot;]
+
+def fhir(method, path, record=None):
+    request = urllib.request.Request(
+        f&quot;{BASE}/demo/fhir/{path}&quot;,
+        data=json.dumps(record).encode() if record else None,
+        headers={&quot;Authorization&quot;: f&quot;Bearer {TOKEN}&quot;, &quot;Content-Type&quot;: &quot;application/fhir+json&quot;},
+        method=method)
+    return json.load(urllib.request.urlopen(request))
+
+patient = fhir(&quot;POST&quot;, &quot;Patient&quot;, {&quot;resourceType&quot;: &quot;Patient&quot;, &quot;name&quot;: [{&quot;family&quot;: &quot;Example&quot;, &quot;given&quot;: [&quot;Bao&quot;]}]})
+who = {&quot;reference&quot;: &quot;Patient/&quot; + patient[&quot;id&quot;]}
+
+visit = fhir(&quot;POST&quot;, &quot;Encounter&quot;, {
+    &quot;resourceType&quot;: &quot;Encounter&quot;, &quot;status&quot;: &quot;in-progress&quot;, &quot;subject&quot;: who,
+    &quot;class&quot;: {&quot;system&quot;: &quot;http://terminology.hl7.org/CodeSystem/v3-ActCode&quot;, &quot;code&quot;: &quot;AMB&quot;}})
+
+fhir(&quot;POST&quot;, &quot;Observation&quot;, {
+    &quot;resourceType&quot;: &quot;Observation&quot;, &quot;status&quot;: &quot;final&quot;, &quot;subject&quot;: who,
+    &quot;encounter&quot;: {&quot;reference&quot;: &quot;Encounter/&quot; + visit[&quot;id&quot;]},
+    &quot;code&quot;: {&quot;coding&quot;: [{&quot;system&quot;: &quot;http://loinc.org&quot;, &quot;code&quot;: &quot;8310-5&quot;}], &quot;text&quot;: &quot;Body temperature&quot;},
+    &quot;valueQuantity&quot;: {&quot;value&quot;: 37.1, &quot;unit&quot;: &quot;°C&quot;, &quot;system&quot;: &quot;http://unitsofmeasure.org&quot;, &quot;code&quot;: &quot;Cel&quot;}})
+
+found = fhir(&quot;GET&quot;, f&quot;Encounter?_id={visit['id']}&amp;_revinclude=Observation:encounter&quot;)
+for entry in found[&quot;entry&quot;]:
+    print(entry[&quot;search&quot;][&quot;mode&quot;], entry[&quot;resource&quot;][&quot;resourceType&quot;])
+</code></pre>
+<p>It prints <code>match Encounter</code> and <code>include Observation</code>.</p>
+<h2 id="what-to-know-before-you-build-an-app-on-this">What to know before you build an app on this</h2>
+<ul>
+<li><strong>Keep the token on your server</strong>, never in a browser or phone app that others can read. The engine also does not answer browsers on other websites directly.</li>
+<li><strong>A visit is several saves.</strong> If the third one fails, the first two are already stored. Save what belongs together <a href="/guide/transactions/">in one request</a> instead: then all of it is saved, or nothing.</li>
+<li><strong>Give each person only what they need.</strong> Next: <a href="/guide/login/">Login and permissions</a></li>
+</ul>
+
+<p class="turn"><a href="/guide/records/"><span>Before</span>How records fit together</a><a class="next" href="/guide/search/"><span>Next</span>Search</a></p>
+</main>
+<nav class="contents" aria-label="All guides">
+<h2>Begin</h2>
+<ul><li><a href="/guide/start/">Start here</a></li><li><a href="/guide/records/">How records fit together</a></li><li><a href="/guide/visit/" aria-current="page">Build a patient visit</a></li></ul>
+<h2>Build your app</h2>
+<ul><li><a href="/guide/search/">Search</a></li><li><a href="/guide/changes/">Change records safely, and handle errors</a></li><li><a href="/guide/transactions/">Several changes in one request</a></li><li><a href="/guide/validation/">What is checked before a record is saved</a></li><li><a href="/guide/samples/">Requests and answers</a></li></ul>
+<h2>Protect it</h2>
+<ul><li><a href="/guide/login/">Login and permissions</a></li><li><a href="/guide/access/">Limiting who sees which patients</a></li></ul>
+<h2>Run it</h2>
+<ul><li><a href="/guide/server/">Run it on a server</a></li><li><a href="/guide/backup/">Backup, export and restore</a></li><li><a href="/guide/packages/">FHIR packages</a></li><li><a href="/guide/scope/">What is ready, what comes next, and what we leave out</a></li></ul>
+</nav>
+</div>
+
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a><a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/visit.md">Improve this page</a></p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

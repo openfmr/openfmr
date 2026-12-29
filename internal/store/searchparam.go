@@ -142,7 +142,7 @@ func reindex(ctx context.Context, conn *pgx.Conn, resourceType, publicURL string
 		if err != nil {
 			return total, fmt.Errorf("tenant %s: %w", tn.Slug, err)
 		}
-		base := strings.TrimSuffix(publicURL, "/") + "/" + tn.Slug + "/fhir"
+		base := tenantBase(publicURL, tn.Slug)
 		for last, more := int64(0), true; more; {
 			err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 				if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1::int::text, true)`, tn.ID); err != nil {
