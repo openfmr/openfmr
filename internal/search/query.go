@@ -153,6 +153,7 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 		names = append(names, name)
 	}
 	slices.Sort(names) // so that the same request always gives the same answer
+	conditions := 0
 	for _, name := range names {
 		values := form[name]
 		if known, err := q.control(name, values); err != nil {
@@ -169,15 +170,19 @@ func Parse(resourceType string, form url.Values, base string, zone *time.Locatio
 				}
 				return nil, err
 			}
+			add := []Clause{c}
 			if plain(c) {
-				q.Clauses = append(q.Clauses, c.Any[0]...)
-			} else {
-				q.Clauses = append(q.Clauses, c)
+				add = c.Any[0]
 			}
+			// Checked here and not at the end, because a request can hold many thousands.
+			for i := range add {
+				conditions += add[i].size()
+			}
+			if conditions > maxClauses {
+				return nil, unsupported("search", fmt.Sprintf("at most %d conditions are allowed", maxClauses))
+			}
+			q.Clauses = append(q.Clauses, add...)
 		}
-	}
-	if len(q.Clauses)+q.inner() > maxClauses {
-		return nil, unsupported("search", fmt.Sprintf("at most %d conditions are allowed", maxClauses))
 	}
 	return q, nil
 }
@@ -187,20 +192,13 @@ func plain(c Clause) bool {
 	return len(c.Any) == 1 && !slices.ContainsFunc(c.Any[0], func(c Clause) bool { return c.Param.Element != "" })
 }
 
-// inner counts the conditions on linked records and in composites.
-func (q *Query) inner() (n int) {
-	var count func(c *Clause)
-	count = func(c *Clause) {
-		n += len(c.Any)
-		if c.Link != nil {
-			for i := range c.Link.To {
-				n++
-				count(&c.Link.To[i].Clause)
-			}
+// size counts a condition, and those it has on linked records and in composites.
+func (c *Clause) size() int {
+	n := 1 + len(c.Any)
+	if c.Link != nil {
+		for i := range c.Link.To {
+			n += c.Link.To[i].Clause.size()
 		}
-	}
-	for i := range q.Clauses {
-		count(&q.Clauses[i])
 	}
 	return n
 }
@@ -352,12 +350,13 @@ func (ps parser) condition(resourceType, name, text string, links int) (Clause, 
 		return c, unsupported(name, "there is no such link on this server; see /metadata")
 	case !c.Param.Links:
 		return c, unsupported(name, notLinks)
+	// These are "unsupported", so that a link to several types can leave out those that don't fit.
 	case back && !c.Param.leadsTo(resourceType):
-		return c, bad(name, "this link does not lead to "+resourceType)
+		return c, unsupported(name, "this link does not lead to "+resourceType)
 	case !back && len(types) == 1 && !c.Param.leadsTo(types[0]):
-		return c, bad(name, "this link does not lead to "+types[0])
+		return c, unsupported(name, "this link does not lead to "+types[0])
 	}
-	// Only some of the types may have the parameter. The others can't match.
+	// Only some of the types may have the parameter or link. The others can't match.
 	var failed error
 	for _, typ := range types {
 		if !fhir.IsType(typ) {

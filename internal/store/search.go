@@ -17,6 +17,12 @@ var ErrTooManyIncluded = errors.New("too many included records")
 
 const maxIncluded = 1000
 
+// MaxSearchTime is how long one search may take. Only tests change it.
+//
+// PostgreSQL limits each query, but a search with many conditions on linked records runs one
+// query for each of them, and could keep the database busy for many times as long.
+var MaxSearchTime = 30 * time.Second
+
 // Result is one page of search results.
 type Result struct {
 	Matches  []Found
@@ -35,6 +41,8 @@ type Found struct {
 // Search runs a search in this tenant. The query plans are explained under
 // "Search" in docs/design/0001-storage-and-tenancy.md.
 func (t *Tx) Search(ctx context.Context, q *search.Query) (*Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, MaxSearchTime)
+	defer cancel()
 	b, err := t.newBuilder(ctx, q)
 	if err != nil {
 		return nil, err

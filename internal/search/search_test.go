@@ -189,6 +189,26 @@ func TestParseRefuses(t *testing.T) {
 	}
 }
 
+// A request may hold very many conditions, so reading must stop at the limit.
+func TestParseStopsAtLimit(t *testing.T) {
+	form := url.Values{"_has:Observation:patient:date": append(slices.Repeat([]string{"2026"}, maxClauses), "not a date")}
+	_, err := Parse("Patient", form, base, time.UTC, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("error = %v, want one about the limit", err)
+	}
+}
+
+// The subject of an Observation can also be a Group, a Device or a Location, which no Encounter's patient is.
+func TestParseLeavesOutTypesThatDoNotFit(t *testing.T) {
+	q, err := Parse("Observation", url.Values{"subject._has:Encounter:patient:status": {"finished"}}, base, time.UTC, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if to := q.Clauses[0].Link.To; len(to) != 1 || to[0].Type != "Patient" {
+		t.Errorf("follows %v, want only Patient", to)
+	}
+}
+
 func TestParseEscapes(t *testing.T) {
 	q, err := Parse("Patient", url.Values{"identifier": {`http://x|a\,b\|c\\,d`}}, base, time.UTC, time.Now())
 	if err != nil {

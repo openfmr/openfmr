@@ -300,3 +300,18 @@ func TestLinkedSearchMatchesSimpleCheck(t *testing.T) {
 	w.want(w.do("GET", "/aa/fhir/Patient?_has:Observation:patient:encounter.status=finished", ""), 403)
 	w.want(w.do("GET", "/aa/fhir/Patient?_has:Encounter:patient:status=finished", ""), 403)
 }
+
+// The time limit is for the whole search, because each linked condition needs a query of its own.
+func TestSearchTimeLimit(t *testing.T) {
+	w := start(t)
+	w.create("aa", `,"name":[{"family":"Rai"}]`)
+	defer func(normal time.Duration) { store.MaxSearchTime = normal }(store.MaxSearchTime)
+	store.MaxSearchTime = time.Nanosecond
+	r := w.want(w.do("GET", "/aa/fhir/Observation?patient.family=rai", ""), 503)
+	if !strings.Contains(string(r.body), "too-costly") {
+		t.Errorf("answer = %s", r.body)
+	}
+	if n := w.count(`SELECT count(*) FROM audit_event WHERE action = 'search' AND outcome = 'error'`); n != 1 {
+		t.Errorf("%d audit records, want 1", n)
+	}
+}
