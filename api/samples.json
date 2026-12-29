@@ -86,6 +86,17 @@
     }
   },
   {
+    "about": "Everything about the patient",
+    "request": { "method": "GET", "path": "Patient/asha/$everything" },
+    "answer": {
+      "status": 200,
+      "body": { "resourceType": "Bundle", "type": "searchset", "entry": [
+        { "resource": { "resourceType": "Patient", "id": "asha" }, "search": { "mode": "match" } },
+        { "resource": { "resourceType": "Observation", "id": "hb" }, "search": { "mode": "match" } }
+      ] }
+    }
+  },
+  {
     "about": "A record that breaks FHIR's rules",
     "request": { "method": "POST", "path": "Patient", "body": { "resourceType": "Patient", "gender": "F" } },
     "answer": {

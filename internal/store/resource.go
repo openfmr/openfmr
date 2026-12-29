@@ -192,7 +192,7 @@ func (t *Tx) ReadVersion(ctx context.Context, resourceType, id string, version i
 	if err != nil {
 		return Record{}, err
 	}
-	list, err := t.versions(ctx, rid, resourceType, id, version+1, 1)
+	list, err := t.versions(ctx, rid, resourceType, id, time.Time{}, version+1, 1)
 	if err != nil {
 		return Record{}, err
 	}
@@ -206,46 +206,59 @@ func (t *Tx) ReadVersion(ctx context.Context, resourceType, id string, version i
 }
 
 // History returns up to limit versions, newest first, and the total number of versions.
-// With before above 0, it returns only versions older than that one.
+// With before above 0, it returns only versions older than that one, and with since, only those
+// saved since then.
 //
 // A record can move from one patient to another. A caller who is limited to some patients must be
 // able to see the current version, and then gets only the versions that belonged to those patients.
-func (t *Tx) History(ctx context.Context, resourceType, id string, before int64, limit int) (list []Record, total int, err error) {
+func (t *Tx) History(ctx context.Context, resourceType, id string, since time.Time, before int64, limit int) (list []Record, total int, err error) {
 	rid, newest, err := t.find(ctx, resourceType, id)
 	if err != nil {
 		return nil, 0, err
 	}
 	total = int(newest) // versions are numbered 1, 2, 3 with no gaps
-	if t.access.limited(resourceType) {
+	if t.access.limited(resourceType) || !since.IsZero() {
 		args := []any{t.tenant, rid}
-		err := t.tx.QueryRow(ctx, `SELECT count(*) FROM resource_version v WHERE v.tenant_id = $1 AND v.rid = $2 AND `+
-			t.access.ownsVersion("v", adder(&args)), args...).Scan(&total)
+		err := t.tx.QueryRow(ctx, `SELECT count(*) FROM resource_version v WHERE v.tenant_id = $1 AND v.rid = $2`+
+			t.versionLimits(resourceType, since, adder(&args)), args...).Scan(&total)
 		if err != nil {
 			return nil, 0, err
 		}
 	}
-	list, err = t.versions(ctx, rid, resourceType, id, before, limit)
+	list, err = t.versions(ctx, rid, resourceType, id, since, before, limit)
 	return list, total, err
 }
 
-func (t *Tx) versions(ctx context.Context, rid int64, resourceType, id string, before int64, limit int) ([]Record, error) {
-	args := []any{t.tenant, rid, before, limit}
-	where := ""
+// versionLimits returns the conditions on rows v of resource_version for a caller and a time.
+func (t *Tx) versionLimits(resourceType string, since time.Time, arg func(any) string) (sql string) {
 	if t.access.limited(resourceType) {
-		where = " AND " + t.access.ownsVersion("v", adder(&args))
+		sql = " AND " + t.access.ownsVersion("v", arg)
 	}
+	if !since.IsZero() {
+		sql += " AND v.last_updated >= " + arg(since)
+	}
+	return sql
+}
+
+func (t *Tx) versions(ctx context.Context, rid int64, resourceType, id string, since time.Time, before int64, limit int) ([]Record, error) {
+	args := []any{t.tenant, rid, before, limit, id}
 	rows, err := t.tx.Query(ctx, `
-		SELECT v.version_id, v.last_updated, v.method, v.content, v.dict_id FROM resource_version v
-		WHERE v.tenant_id = $1 AND v.rid = $2 AND ($3::bigint <= 0 OR v.version_id < $3)`+where+`
+		SELECT $5::text, v.version_id, v.last_updated, v.method, v.content, v.dict_id FROM resource_version v
+		WHERE v.tenant_id = $1 AND v.rid = $2 AND ($3::bigint <= 0 OR v.version_id < $3)`+t.versionLimits(resourceType, since, adder(&args))+`
 		ORDER BY v.version_id DESC LIMIT $4`, args...)
 	if err != nil {
 		return nil, err
 	}
+	return t.unpack(ctx, rows, resourceType)
+}
+
+// unpack reads rows with the id, version, time, method, compressed content and dictionary of versions.
+func (t *Tx) unpack(ctx context.Context, rows pgx.Rows, resourceType string) ([]Record, error) {
 	var list []Record
 	var dicts []*int
-	r := Record{Type: resourceType, ID: id}
+	r := Record{Type: resourceType}
 	var dict *int
-	_, err = pgx.ForEachRow(rows, []any{&r.Version, &r.LastUpdated, &r.Method, &r.Content, &dict}, func() error {
+	_, err := pgx.ForEachRow(rows, []any{&r.ID, &r.Version, &r.LastUpdated, &r.Method, &r.Content, &dict}, func() error {
 		list, dicts = append(list, r), append(dicts, dict)
 		r.Content, dict = nil, nil
 		return nil

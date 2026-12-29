@@ -197,6 +197,16 @@ fhir GET "Observation?code-value-quantity=http://loinc.org|8310-5\$gt38&date=202
 fhir GET "Encounter?participant:Practitioner.name=rai&_include=Encounter:subject"
 ```
 
+**Or get the whole file at once**, with everything that belongs to the patient and the practitioners, organisations and places it refers to:
+
+```sh
+fhir GET "Patient/asha/\$everything"
+```
+
+- Follow the `next` link until there is none. A page has 20 records, or up to 100 with `_count`, and also those that they refer to. One of these can be on several pages.
+- `_type=Condition,Observation` gives only these types. `start=2026-01-01` and `end=2026-03-31` choose by the date of care, and also give records without a date. `_since` gives what changed since a time.
+- It holds only what the token allows and what [the caller may see](access.md). If the token doesn't allow some types, a warning in the answer says so.
+
 ## The same in Python
 
 This saves a visit and reads it back. It needs only Python 3, with nothing to install:

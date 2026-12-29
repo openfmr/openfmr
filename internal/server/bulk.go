@@ -84,10 +84,8 @@ func (s *Server) startExport(r *request, tx *store.Tx) (*response, error) {
 		case len(values) != 1:
 			return nil, badRequest("invalid", "give each parameter once")
 		case name == "_since":
-			// A "+" in an address means a space, and a careless client sends it in a time zone.
-			q.Since, err = time.Parse(time.RFC3339, strings.ReplaceAll(values[0], " ", "+"))
-			if err != nil {
-				return nil, badRequest("invalid", "_since must be a time with a time zone, such as 2026-01-31T10:00:00Z")
+			if q.Since, err = since(values[0]); err != nil {
+				return nil, err
 			}
 		case name == "_outputFormat":
 			if v := strings.ReplaceAll(values[0], " ", "+"); v != ndjson && v != "application/ndjson" && v != "ndjson" {

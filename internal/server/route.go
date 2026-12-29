@@ -34,6 +34,14 @@ func route(r *request) (action, error) {
 		}
 		return a, nil
 	}
+	if len(parts) == 2 && parts[1] == "_history" {
+		// SMART counts this as a search, because the caller needs to know no ids.
+		a.name, a.permission, a.run = "history-type", auth.Search, (*Server).history
+		if r.Method != "GET" && r.Method != "HEAD" {
+			return a, &problem{http.StatusMethodNotAllowed, "not-supported", "this address does not support " + r.Method, nil}
+		}
+		return a, nil
+	}
 	if len(parts) > 1 {
 		if !fhir.ValidID(parts[1]) {
 			return a, &problem{http.StatusNotFound, "not-found", "that is not a valid id", nil}
@@ -81,6 +89,11 @@ func route(r *request) (action, error) {
 			return a, nil
 		case "PATCH":
 			a.name, a.permission, a.run = "patch", auth.Update, (*Server).update
+			return a, nil
+		}
+	case len(parts) == 3 && parts[2] == "$everything" && a.typ == "Patient":
+		if method == "GET" {
+			a.name, a.permission, a.run = "everything", auth.Read, (*Server).everything
 			return a, nil
 		}
 	case len(parts) == 3 && parts[2] == "_history":

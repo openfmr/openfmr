@@ -75,7 +75,11 @@ curl -s $FHIR/Patient/bela/_history   -H "Authorization: Bearer $TOKEN"   # all 
 curl -s $FHIR/Patient/bela/_history/1 -H "Authorization: Bearer $TOKEN"   # the first one
 ```
 
-History shows 20 versions on a page, or up to 50 with `_count`.
+`GET /Observation/_history` shows the changes of all records of a type, newest first. It needs the permission to search. For callers who are limited to some patients it can be slow when there are many records of others, so use `_since`.
+
+- History shows 20 versions on a page, or up to 50 with `_count`. Follow the `next` link for more.
+- `_since=2026-01-31T10:00:00Z` shows only what was saved since then.
+- To keep another program up to date, let the server [tell it about each change](notify.md). If you ask again and again with `_since` instead, go back a minute each time: a change that takes long to save can appear a little late.
 
 ## When something is refused
 

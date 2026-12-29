@@ -309,6 +309,9 @@ func (s *Server) explain(r *request, err error) *problem {
 	if (r.action.name == "search" || r.condition != nil) && (isPgErr && pgErr.Code == "57014" || errors.Is(err, context.DeadlineExceeded)) {
 		return &problem{http.StatusServiceUnavailable, "too-costly", "this search takes too long; add more conditions", nil}
 	}
+	if (r.action.name == "history-type" || r.action.name == "everything") && (isPgErr && pgErr.Code == "57014" || errors.Is(err, context.DeadlineExceeded)) {
+		return &problem{http.StatusServiceUnavailable, "too-costly", "this takes too long; ask for less with _since", nil}
+	}
 	if isPgErr {
 		switch pgErr.Code {
 		case "57014":

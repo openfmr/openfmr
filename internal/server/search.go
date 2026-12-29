@@ -72,8 +72,16 @@ func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
 	if result.Total != nil {
 		bundle["total"] = *result.Total
 	}
-	var about []string
-	entries := []any{}
+	entries, about := s.entries(r, result)
+	if len(entries) > 0 {
+		bundle["entry"] = entries
+	}
+	body, err := fhir.Marshal(bundle)
+	return &response{status: http.StatusOK, body: body, about: about}, err
+}
+
+// entries returns what was found as entries of a Bundle, and the ids of the patients it is about.
+func (s *Server) entries(r *request, result *store.Result) (entries []any, about []string) {
 	add := func(list []store.Found, mode string) {
 		for _, f := range list {
 			entries = append(entries, fhir.Object{
@@ -89,9 +97,5 @@ func (s *Server) search(r *request, tx *store.Tx) (*response, error) {
 	}
 	add(result.Matches, "match")
 	add(result.Included, "include")
-	if len(entries) > 0 {
-		bundle["entry"] = entries
-	}
-	body, err := fhir.Marshal(bundle)
-	return &response{status: http.StatusOK, body: body, about: about}, err
+	return entries, about
 }
