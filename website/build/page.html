@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{{.Title}} | OpenFMR</title>
+<meta name="description" content="{{.About}}">
+<link rel="canonical" href="https://openfmr.org/guide/{{with .Name}}{{.}}/{{end}}">
+<meta property="og:title" content="{{.Title}} | OpenFMR">
+<meta property="og:description" content="{{.About}}">
+<meta property="og:type" content="article">
+<meta property="og:image" content="https://openfmr.org/share.png">
+<meta name="theme-color" content="#0a3d45">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css?v=3">
+</head>
+<body>
+<a class="skip" href="#text">Skip to the text</a>
+<nav aria-label="Main">
+<a class="logo" href="/"><img src="/logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a href="/#try">Try it</a>
+<a href="/#today">What it does</a>
+<a href="/guide/" aria-current="{{if .Name}}true{{else}}page{{end}}">Guides</a>
+<a href="https://github.com/openfmr/openfmr">GitHub</a>
+</nav>
+{{if .Name}}{{$name := .Name}}
+<div class="guide">
+<main id="text">
+<h1>{{.Title}}</h1>
+<p class="about">{{.About}}</p>
+{{if gt (len .Sections) 2}}<details class="sections"><summary>On this page</summary><ul>{{range .Sections}}<li><a href="#{{.ID}}">{{.Title}}</a></li>{{end}}</ul></details>{{end}}
+{{.Body}}
+<p class="turn">{{with .Previous}}<a href="/guide/{{.Name}}/"><span>Before</span>{{.Title}}</a>{{end}}{{with .Next}}<a class="next" href="/guide/{{.Name}}/"><span>Next</span>{{.Title}}</a>{{end}}</p>
+</main>
+<nav class="contents" aria-label="All guides">
+{{range .Groups}}<h2>{{.Name}}</h2>
+<ul>{{range .Pages}}<li><a href="/guide/{{.Name}}/"{{if eq .Name $name}} aria-current="page"{{end}}>{{.Title}}</a></li>{{end}}</ul>
+{{end}}</nav>
+</div>
+{{else}}
+<main id="text" class="band overview">
+<h1>{{.Title}}</h1>
+<p class="lead">Follow the first three in order, and you have built a small clinic record. After that, read what you need.</p>
+{{range .Groups}}<section><h2>{{.Name}}</h2>
+<ul>{{range .Pages}}<li><a href="/guide/{{.Name}}/">{{.Title}}</a><p>{{.About}}</p></li>{{end}}</ul></section>
+{{end}}</main>
+{{end}}
+<footer class="band">
+<p><a href="https://github.com/openfmr/openfmr">GitHub</a><a href="/guide/">Guides</a><a href="https://github.com/openfmr/openfmr/issues">Ask or report a problem</a>{{if and .Name (ne .Name "samples")}}<a href="https://github.com/openfmr/openfmr/edit/main/docs/guide/{{.Name}}.md">Improve this page</a>{{end}}</p>
+<p>OpenFMR is free and open source under the Apache 2.0 licence. It is in early development: do not use it with real patient data yet.</p>
+<p>HL7 and FHIR are registered trademarks of Health Level Seven International. OpenFMR is an independent project and is not endorsed by HL7.</p>
+</footer>
+</body>
+</html>

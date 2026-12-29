@@ -18,6 +18,7 @@ For AI agents and people. OpenFMR is a generic FHIR R4 server for every country 
 | `docker compose up` | Start everything for development |
 | `scripts/test.sh` | All tests, on PostgreSQL 16 and 18. `go test ./...` alone skips the database tests |
 | `examples/run.sh` | Check the examples in all languages. Start the server first |
+| `scripts/test-guides.sh` | Run the commands in the guides. Start an empty server first |
 | `bench/run.sh` | Measure speed and memory |
 | `gofmt -l . && go vet ./...` | Must print nothing |
 
@@ -42,7 +43,7 @@ If you need a change in someone else's area, open an issue. Don't work around it
 
 - [ ] `scripts/test.sh` passes, with tests for the new behaviour. If it finds records, that includes a case in `access_test.go`.
 - [ ] `api` is right, and was merged first if others build on it.
-- [ ] The guide is updated, and you ran its commands.
+- [ ] The guide is updated, and its commands run in `scripts/test-guides.sh`. What was missing moves up in `docs/guide/scope.md`.
 - [ ] `bench/run.sh` is not clearly worse than [the last results](docs/benchmark.md), or the pull request says why.
 - [ ] `README.md` and `website` claim only what works.
 - [ ] Someone other than the author reviewed it. The maintainer approves merges to `main` and releases.
