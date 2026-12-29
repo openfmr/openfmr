@@ -3,6 +3,7 @@ package store
 import (
 	"bytes"
 	"compress/gzip"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -74,7 +75,7 @@ func fill(t *testing.T, s *Store, tenant Tenant, owner *pgx.Conn) {
 		database.SetIssuerAccess(ctx, owner, tenant.Slug, testIssuer, "all", "who"),
 		KeepAudit(ctx, owner, tenant.Slug, 400),
 		SetIssuer(ctx, owner, tenant.Slug, IssuerInfo{Issuer: testIssuer, Audience: "x", TeamClaim: &claim}),
-		SetTeam(ctx, owner, tenant.Slug, "ward", TeamRule{Visit: []string{"Location/w"}, Organization: []string{"Organization/o"}, KeepDays: 3, NewPatients: true}),
+		SetTeam(ctx, owner, tenant.Slug, "ward", TeamRule{Visit: []string{"Location/w"}, Organization: []string{"Organization/o"}, KeepDays: 3, NewPatients: true, EmergencyHours: 4}),
 		ChangeTeam(ctx, owner, tenant.Slug, "ward", TeamChange{AddUsers: []TeamUser{{testIssuer, "nurse"}, {testIssuer, "member"}}, AddPatients: []string{"back", "gone"}}),
 		SetTeam(ctx, owner, tenant.Slug, "empty", TeamRule{}),
 		RefuseProfileErrors(ctx, owner, tenant.Slug, true),
@@ -82,6 +83,18 @@ func fill(t *testing.T, s *Store, tenant Tenant, owner *pgx.Conn) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	err = s.InTenant(ctx, tenant, Caller{Issuer: testIssuer, Subject: "nurse"}, func(tx *Tx) error {
+		_, _, err := tx.StartEmergency(ctx, &Emergency{ID: "p2", Reason: "नेपाली"}, testIssuer, "nurse", "app")
+		return errors.Join(err, tx.Audit(ctx, AuditEntry{RequestID: "e", Issuer: testIssuer, Subject: "nurse", Action: "emergency-access", Outcome: "success", Patients: []string{"p2"}}))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, err := ListEmergencies(ctx, owner, tenant.Slug, false, "", 9); err != nil || len(list) != 1 {
+		t.Fatalf("emergencies: %+v, %v", list, err)
+	} else if err := ChangeEmergency(ctx, owner, tenant.Slug, list[0].ID, EmergencyChange{Review: &list[0].Reason}); err != nil {
+		t.Fatal(err)
 	}
 	// A deleted patient stays on the list.
 	if err := s.InTenant(ctx, tenant, everyone, func(tx *Tx) error { _, err := tx.Delete(ctx, "Patient", "gone", nil); return err }); err != nil {
@@ -120,6 +133,7 @@ func contents(t *testing.T, conn *pgx.Conn, slug string) string {
 			"version":   `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid,txid,patients}'::text[], x.patients IS NULL, ` + patients + ` FROM resource_version x WHERE tenant_id = $1`,
 			"extra":     `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid,s_patient,system}'::text[], ` + system + ` FROM resource_extra_code x WHERE tenant_id = $1`,
 			"belongs":   `SELECT ` + record + `, r.id FROM resource_compartment x JOIN resource r ON r.tenant_id = x.tenant_id AND r.rid = x.patient_rid WHERE x.tenant_id = $1`,
+			"emergency": `SELECT (SELECT id FROM resource r WHERE r.tenant_id = $1 AND r.rid = x.patient_rid), to_jsonb(x) - '{tenant_id,patient_rid}'::text[] FROM access_emergency x WHERE tenant_id = $1`,
 			"token":     `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid,system}'::text[], ` + system + ` FROM idx_token x WHERE tenant_id = $1`,
 			"string":    `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid}'::text[] FROM idx_string x WHERE tenant_id = $1`,
 			"date":      `SELECT ` + record + `, to_jsonb(x) - '{tenant_id,rid}'::text[] FROM idx_date x WHERE tenant_id = $1`,
@@ -167,7 +181,7 @@ func TestExportAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n.Records != 9 || n.Versions != 14 || n.Users != 3 || n.Teams != 2 {
+	if n.Records != 9 || n.Versions != 14 || n.Users != 3 || n.Teams != 2 || n.Emergencies != 1 {
 		t.Errorf("counts = %+v", n)
 	}
 	if after := contents(t, owner, "aa"); after != want {

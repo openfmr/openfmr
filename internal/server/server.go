@@ -70,12 +70,13 @@ type request struct {
 	principal auth.Principal
 	searchSet func() (*search.Set, error) // what the tenant can search by, read at most once
 	action    action
-	document  store.Document // the checked body of a create or update
-	form      url.Values     // the parameters of a search
-	condition *condition     // how to find the record, if not by its id
-	changes   fhir.Patch     // the body of a patch
-	version   *int64         // the version that a patch was made for
-	newID     string         // the id for a create in a transaction, where other entries refer to it
+	document  store.Document   // the checked body of a create or update
+	form      url.Values       // the parameters of a search
+	condition *condition       // how to find the record, if not by its id
+	changes   fhir.Patch       // the body of a patch
+	version   *int64           // the version that a patch was made for
+	emergency *store.Emergency // what an emergency access is for
+	newID     string           // the id for a create in a transaction, where other entries refer to it
 
 	validation validation       // what $validate works on
 	terms      fhir.Terminology // answers about codes, or nil
@@ -297,6 +298,14 @@ func (s *Server) explain(r *request, err error) *problem {
 	var unreadable *store.InvalidError
 	if errors.As(err, &unreadable) {
 		return &problem{http.StatusUnprocessableEntity, "invalid", "a search parameter from a package can't use a value in this record", unreadable.Issues}
+	}
+	switch {
+	case errors.Is(err, store.ErrNoEmergency):
+		return &problem{http.StatusForbidden, "forbidden", "you are in no team that may use emergency access, or you reach every patient already", nil}
+	case errors.Is(err, store.ErrTooManyEmergencies):
+		return &problem{http.StatusTooManyRequests, "throttled", "you have asked for too many patients today; somebody who manages access can add them to your team", nil}
+	case errors.Is(err, store.ErrManyPatients):
+		return &problem{http.StatusPreconditionFailed, "multiple-matches", "more than one patient has this identifier; add its system, or use the id of the patient", nil}
 	}
 	var query *search.Error
 	if errors.As(err, &query) {

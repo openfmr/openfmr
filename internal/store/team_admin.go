@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -23,6 +24,8 @@ type TeamRule struct {
 	CareTeam     []string // patients with an active care team of one of these
 	KeepDays     int      // how long the team still reaches a patient after that has ended
 	NewPatients  bool     // members may register patients, who then join the team
+
+	EmergencyHours int // how long members reach a patient whom they ask for in an emergency; 0 if they may not
 }
 
 func (r *TeamRule) sources() []struct {
@@ -96,11 +99,14 @@ func SetTeam(ctx context.Context, conn *pgx.Conn, slug, name string, r TeamRule)
 	if r.KeepDays < 0 || r.KeepDays > 365 {
 		return refuse("the number of days must be between 0 and 365")
 	}
+	if r.EmergencyHours < 0 || r.EmergencyHours > 72 {
+		return refuse("the number of hours for an emergency must be between 0 and 72")
+	}
 	return changeTeam(ctx, conn, slug, "team-set", name, nil, func(tx pgx.Tx, tenant int) error {
 		var id int
-		err := tx.QueryRow(ctx, `INSERT INTO access_team (tenant_id, name, keep_days, new_patients) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (tenant_id, name) DO UPDATE SET keep_days = excluded.keep_days, new_patients = excluded.new_patients RETURNING team_id`,
-			tenant, name, r.KeepDays, r.NewPatients).Scan(&id)
+		err := tx.QueryRow(ctx, `INSERT INTO access_team (tenant_id, name, keep_days, new_patients, emergency_hours) VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (tenant_id, name) DO UPDATE SET keep_days = excluded.keep_days, new_patients = excluded.new_patients, emergency_hours = excluded.emergency_hours RETURNING team_id`,
+			tenant, name, r.KeepDays, r.NewPatients, r.EmergencyHours).Scan(&id)
 		if err != nil {
 			return err
 		}
@@ -193,18 +199,23 @@ func DeleteTeam(ctx context.Context, conn *pgx.Conn, slug, name string) error {
 	})
 }
 
+// ReadableText reports whether a text that somebody wrote can be saved and shown.
+func ReadableText(s string, most int) bool {
+	return utf8.ValidString(s) && utf8.RuneCountInString(s) <= most && !strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\r' && r != '\t' })
+}
+
 // ListTeams returns all teams.
 func ListTeams(ctx context.Context, conn *pgx.Conn, slug string) (list []TeamInfo, err error) {
 	err = asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
-		rows, err := tx.Query(ctx, `SELECT name, keep_days, new_patients, sources, jsonb_array_length(users), cardinality(patients)
-			FROM (SELECT t.name, t.keep_days, t.new_patients, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1) x (name, keep_days, new_patients, sources, users, patients)
+		rows, err := tx.Query(ctx, `SELECT name, keep_days, new_patients, emergency_hours, sources, jsonb_array_length(users), cardinality(patients)
+			FROM (SELECT t.name, t.keep_days, t.new_patients, t.emergency_hours, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1) x (name, keep_days, new_patients, emergency_hours, sources, users, patients)
 			ORDER BY name`, tenant)
 		if err != nil {
 			return err
 		}
 		var x TeamInfo
 		var sources []byte
-		_, err = pgx.ForEachRow(rows, []any{&x.Name, &x.KeepDays, &x.NewPatients, &sources, &x.Users, &x.Patients}, func() error {
+		_, err = pgx.ForEachRow(rows, []any{&x.Name, &x.KeepDays, &x.NewPatients, &x.EmergencyHours, &sources, &x.Users, &x.Patients}, func() error {
 			err := x.read(sources)
 			list = append(list, x)
 			return err
@@ -222,8 +233,8 @@ func ShowTeam(ctx context.Context, conn *pgx.Conn, slug, name string) (x TeamMem
 			return err
 		}
 		var sources, users []byte
-		err = tx.QueryRow(ctx, `SELECT t.name, t.keep_days, t.new_patients, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1 AND t.team_id = $2`, tenant, id).
-			Scan(&x.Name, &x.KeepDays, &x.NewPatients, &sources, &users, &x.Patients)
+		err = tx.QueryRow(ctx, `SELECT t.name, t.keep_days, t.new_patients, t.emergency_hours, `+teamDetails+` FROM access_team t WHERE t.tenant_id = $1 AND t.team_id = $2`, tenant, id).
+			Scan(&x.Name, &x.KeepDays, &x.NewPatients, &x.EmergencyHours, &sources, &users, &x.Patients)
 		if err != nil {
 			return err
 		}

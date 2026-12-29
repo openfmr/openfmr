@@ -34,6 +34,19 @@ func route(r *request) (action, error) {
 		}
 		return a, nil
 	}
+	if last := len(parts) - 1; a.typ == "Patient" && (last == 1 || last == 2) && parts[last] == emergencyName {
+		a.name, a.permission, a.run = "emergency-access", auth.Read, (*Server).emergencyAccess
+		if last == 2 {
+			if !fhir.ValidID(parts[1]) {
+				return a, &problem{http.StatusNotFound, "not-found", "that is not a valid id", nil}
+			}
+			a.id = parts[1]
+		}
+		if r.Method != "POST" {
+			return a, &problem{http.StatusMethodNotAllowed, "not-supported", "send " + emergencyName + " as a POST", nil}
+		}
+		return a, nil
+	}
 	if len(parts) == 2 && parts[1] == "_history" {
 		// SMART counts this as a search, because the caller needs to know no ids.
 		a.name, a.permission, a.run = "history-type", auth.Search, (*Server).history

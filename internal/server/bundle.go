@@ -125,6 +125,8 @@ func (e *bundleEntry) prepare() (err error) {
 	err = r.permit()
 	if r.action.bulk {
 		return badRequest("not-supported", "exports and imports can't be part of a Bundle")
+	} else if r.action.name == "emergency-access" {
+		return badRequest("not-supported", emergencyName+" can't be part of a Bundle; send it first")
 	} else if r.Method == "PATCH" {
 		return badRequest("not-supported", "PATCH can't be part of a Bundle yet")
 	} else if err != nil {

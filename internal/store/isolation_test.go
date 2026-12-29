@@ -72,6 +72,7 @@ var oneRow = []string{
 	`INSERT INTO audit_patient (tenant_id, patient_id, occurred_at, audit_id) VALUES (1, 'p', now(), gen_random_uuid())`,
 	`INSERT INTO bulk_export (tenant_id, export_id, issuer, subject, request, as_of) VALUES (1, 'x', 'i', 's', '', now())`,
 	`INSERT INTO bulk_export_file (tenant_id, export_id, number, res_type, deleted, rids, versions) VALUES (1, 'x', 1, 'Patient', false, '{}', '{}')`,
+	`INSERT INTO access_emergency (tenant_id, patient_rid, issuer, subject, reason, ends_at) SELECT 1, rid, 'i', 's', 'x', now() FROM resource`,
 	`INSERT INTO access_link (tenant_id, rid, patient_rid, kind, target) SELECT 1, rid, 1, 'visit', 'Location/x' FROM resource`,
 }
 

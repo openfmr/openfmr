@@ -57,6 +57,11 @@ type access struct {
 	many     bool    // too many to list, so look in access_patient for user, and in teams
 	user     int
 	teams    []team
+
+	// The patients whom the caller reaches because of an emergency, by row number and by id. They are
+	// among patients too, unless there are too many.
+	emergencyRows []int64
+	emergencies   []string
 }
 
 // findAccess works out what a caller may reach. It also sets the tenant for the transaction,
@@ -68,6 +73,7 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 	batch.Queue(`SELECT set_config('app.tenant_id', $1::int::text, true)`, t.tenant)
 	batch.Queue(`SELECT user_id, all_patients FROM access_user WHERE tenant_id = $1 AND issuer = $2 AND subject = $3`, t.tenant, c.Issuer, c.Subject)
 	batch.Queue(callerTeams, t.tenant, c.Issuer, c.Subject, c.Teams)
+	batch.Queue(callerEmergencies, t.tenant, c.Issuer, c.Subject)
 	batch.Queue(ownKey, t.tenant)
 	results := t.tx.SendBatch(ctx, batch)
 	_, err := results.Exec()
@@ -84,7 +90,18 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 	if err == nil {
 		rows, _ := results.Query()
 		var x team
-		_, err = pgx.ForEachRow(rows, []any{&x.id, &x.name, &x.newPatients}, func() error { teams = append(teams, x); return nil })
+		_, err = pgx.ForEachRow(rows, []any{&x.id, &x.name, &x.newPatients, &x.emergencyHours}, func() error { teams = append(teams, x); return nil })
+	}
+	var emergencyRows []int64
+	var emergencies []string
+	if err == nil {
+		rows, _ := results.Query()
+		var rid int64
+		var id string
+		_, err = pgx.ForEachRow(rows, []any{&rid, &id}, func() error {
+			emergencyRows, emergencies = append(emergencyRows, rid), append(emergencies, id)
+			return nil
+		})
 	}
 	var own string
 	if err == nil {
@@ -124,6 +141,10 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 		t.access = access{all: true}
 		return nil
 	}
+	// It ends for those who are in no such team any more.
+	if slices.ContainsFunc(teams, func(x team) bool { return x.emergencyHours > 0 }) {
+		limits.emergencyRows, limits.emergencies = emergencyRows, emergencies
+	}
 	args := []any{t.tenant, user, MaxLinked + 1}
 	sql := `SELECT patient_rid FROM access_patient WHERE tenant_id = $1 AND user_id = $2`
 	if len(teams) > 0 {
@@ -134,7 +155,8 @@ func (t *Tx) findAccess(ctx context.Context, c Caller) error {
 		return err
 	}
 	patients, err := pgx.CollectRows(rows, pgx.RowTo[int64])
-	limits.patients, limits.many = patients, len(patients) > MaxLinked // a patient counted twice does no harm
+	limits.many = len(patients) > MaxLinked // a patient counted twice does no harm
+	limits.patients = append(patients, limits.emergencyRows...)
 	t.access = limits
 	return err
 }
@@ -154,6 +176,9 @@ func (a *access) reaches(patient string, arg func(any) string) string {
 		sql := "EXISTS (SELECT 1 FROM access_patient a WHERE a.tenant_id = $1 AND a.user_id = " + arg(a.user) + " AND a.patient_rid = " + patient + ")"
 		if len(a.teams) > 0 {
 			sql = "(" + sql + " OR " + inTeams(patient, arg(a.teamIDs())+"::int[]") + ")"
+		}
+		if len(a.emergencyRows) > 0 {
+			sql = "(" + sql + " OR " + patient + " = ANY(" + arg(a.emergencyRows) + "::bigint[]))"
 		}
 		return sql
 	}

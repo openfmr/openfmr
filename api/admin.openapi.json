@@ -979,6 +979,162 @@
         }
       }
     },
+    "/admin/v1/tenants/{tenant}/emergencies": {
+      "get": {
+        "operationId": "listEmergencies",
+        "summary": "List who used emergency access, oldest first. The reasons can hold health information",
+        "security": [
+          {
+            "token": [
+              "openfmr.view"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "all",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Also those that were reviewed"
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "The next of the page before"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Done",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "emergencies": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Emergency"
+                      }
+                    },
+                    "next": {
+                      "type": "string",
+                      "description": "Only if there are more"
+                    }
+                  },
+                  "required": [
+                    "emergencies"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
+    "/admin/v1/tenants/{tenant}/emergencies/{emergency}": {
+      "patch": {
+        "operationId": "changeEmergency",
+        "summary": "Mark a use of emergency access as reviewed, or end it at once",
+        "security": [
+          {
+            "token": [
+              "openfmr.manage"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "tenant",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The short name of the organisation"
+          },
+          {
+            "name": "emergency",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Its id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "reviewed": {
+                    "type": "boolean",
+                    "description": "Somebody looked at whether it was right"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "What they found"
+                  },
+                  "end": {
+                    "type": "boolean",
+                    "description": "The user no longer reaches the patient because of it"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Done"
+          },
+          "400": {
+            "$ref": "#/components/responses/Error"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error"
+          }
+        }
+      }
+    },
     "/admin/v1/tenants/{tenant}/packages": {
       "get": {
         "operationId": "listTenantPackages",
@@ -1831,6 +1987,13 @@
             "type": "boolean",
             "default": false,
             "description": "Members may register patients, who then join the team"
+          },
+          "emergencyHours": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 72,
+            "default": 0,
+            "description": "For how many hours members reach a patient whom they ask for in an emergency. 0: they may not"
           }
         }
       },
@@ -1890,6 +2053,13 @@
             "default": false,
             "description": "Members may register patients, who then join the team"
           },
+          "emergencyHours": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 72,
+            "default": 0,
+            "description": "For how many hours members reach a patient whom they ask for in an emergency. 0: they may not"
+          },
           "users": {
             "type": "integer",
             "description": "How many are listed"
@@ -1939,6 +2109,13 @@
             "default": false,
             "description": "Members may register patients, who then join the team"
           },
+          "emergencyHours": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 72,
+            "default": 0,
+            "description": "For how many hours members reach a patient whom they ask for in an emergency. 0: they may not"
+          },
           "users": {
             "type": "array",
             "items": {
@@ -1954,6 +2131,65 @@
             "description": "Ids of those who are listed, or whom members registered. Patients who are in the team because of a record are not here"
           }
         }
+      },
+      "Emergency": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string",
+            "description": "The login server of the user"
+          },
+          "user": {
+            "type": "string",
+            "description": "The sub claim in the user's tokens"
+          },
+          "clientId": {
+            "type": "string",
+            "description": "The app they used, if the token says so"
+          },
+          "patient": {
+            "type": "string",
+            "description": "The id of the patient"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "started": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reviewed": {
+            "type": "boolean"
+          },
+          "reviewedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reviewedBy": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "issuer",
+          "user",
+          "clientId",
+          "patient",
+          "reason",
+          "started",
+          "ends",
+          "reviewed"
+        ]
       }
     }
   }

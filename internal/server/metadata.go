@@ -67,6 +67,7 @@ func (s *Server) metadata(r *request) *response {
 			resource["searchRevInclude"] = backLinks[typ]
 		}
 		if typ == "Patient" {
+			resource["documentation"] = "POST Patient/[id]/$emergency-access lets a user whose team may do so reach one more patient for some hours, for a reason. FHIR has no definition for it."
 			resource["operation"] = append(resource["operation"].([]any), fhir.Object{
 				"name": "everything", "definition": "http://hl7.org/fhir/OperationDefinition/Patient-everything",
 				"documentation": "Supports _type, _since, start, end and _count.",

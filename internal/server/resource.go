@@ -320,6 +320,9 @@ func readRequest(r *request) (err error) {
 	if r.Method != "POST" && r.Method != "PUT" {
 		return nil
 	}
+	if r.action.name == "emergency-access" {
+		return r.readEmergency()
+	}
 	if r.action.name == "validate" {
 		return readValidate(r)
 	}

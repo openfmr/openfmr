@@ -15,10 +15,12 @@ type team struct {
 	id          int
 	name        string
 	newPatients bool // members may register patients
+
+	emergencyHours int // how long members reach a patient in an emergency; 0 if they may not
 }
 
 // callerTeams finds the teams of the user $2 and $3, and those that their token names in $4.
-const callerTeams = `SELECT t.team_id, t.name, t.new_patients FROM access_team t WHERE t.tenant_id = $1 AND (t.name = ANY($4::text[]) OR EXISTS (
+const callerTeams = `SELECT t.team_id, t.name, t.new_patients, t.emergency_hours FROM access_team t WHERE t.tenant_id = $1 AND (t.name = ANY($4::text[]) OR EXISTS (
 	SELECT 1 FROM access_team_user m JOIN access_user u ON u.tenant_id = $1 AND u.user_id = m.user_id
 	WHERE m.tenant_id = $1 AND m.team_id = t.team_id AND u.issuer = $2 AND u.subject = $3)) ORDER BY t.name`
 
