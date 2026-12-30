@@ -7,7 +7,7 @@ Every record is checked against the official FHIR R4 (4.0.1) definitions. One th
 | Elements and their types | `birthDate` with a time, or an element FHIR does not have |
 | Required elements, and choices such as `value[x]` | An Observation without a `status`, or with two kinds of value |
 | Codes where FHIR requires its own list | `gender` set to `F` |
-| How a reference is written | `patient 123` instead of `Patient/123` |
+| How a reference is written | `patient 123` instead of `Patient/123`, or `urn:uuid:` with something that is not a UUID |
 | What a reference may point to | A patient's `managingOrganization` that is a Patient |
 | FHIR's rules, called invariants | A period that ends before it starts |
 | Contained resources and entries in a Bundle | The same checks, inside |
@@ -86,7 +86,9 @@ An extension that is in none of your packages is a `warning`, because FHIR lets 
 POST /clinic/fhir/Patient/$validate?unknown-extensions=error
 ```
 
-This also catches extensions of FHIR itself if the package that has them is not loaded, such as `hl7.fhir.uv.extensions.r4`. It is only for `$validate`, not for saving.
+**A `modifierExtension` that nobody defines is an error in `$validate`**, because it can change the meaning of a record, for example to "this did not happen". With `unknown-extensions=warning` it is a warning too.
+
+`error` also catches extensions of FHIR itself if the package that has them is not loaded, such as `hl7.fhir.uv.extensions.r4`. It is only for `$validate`, not for saving.
 
 ## Use it in a program
 

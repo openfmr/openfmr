@@ -23,10 +23,10 @@ type validation struct {
 	problems []fhir.Issue
 	sound    fhir.Object // the resource without what is wrong in it, for the profiles; nil if that can't be
 
-	body           []byte
-	isXML          bool
-	from           string // where the resource is in the body
-	strangeIsWrong bool   // an extension that no package defines is an error
+	body    []byte
+	isXML   bool
+	from    string // where the resource is in the body
+	strange string // what an extension is that no package defines: "error", "warning", or "" for the default
 }
 
 // readValidate reads the resource and checks it against FHIR itself, before a transaction starts.
@@ -90,7 +90,7 @@ func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 	unfinished := false
 	note := "checked against the base FHIR R4 (4.0.1) definitions"
 	switch profiles := append(fhir.Claims(v.resource), v.profiles...); {
-	case len(profiles) == 0 && (r.terms == nil && !v.strangeIsWrong || v.sound == nil):
+	case len(profiles) == 0 && (r.terms == nil && v.strange != "error" && !fhir.HasModifiers(v.resource) || v.sound == nil):
 		note += "; the resource names no profile, so none was checked"
 	case v.sound == nil: // a profile builds on FHIR, so its answers would mislead
 		unfinished = true
@@ -181,7 +181,7 @@ func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []repor
 		case fhir.Advice:
 			severity = "warning"
 		case fhir.Unchecked:
-			if severity, code = "warning", "not-supported"; f.Code == fhir.UnknownExt && v.strangeIsWrong {
+			if severity, code = "warning", "not-supported"; f.Code == fhir.UnknownExt && (v.strange == "error" || v.strange == "" && f.InModifier()) {
 				severity, code = "error", "extension"
 			}
 		}
@@ -318,7 +318,7 @@ func (v *validation) option(typ, name, value string) error {
 		if value != "error" && value != "warning" {
 			return badRequest("invalid", "unknown-extensions must be error or warning")
 		}
-		v.strangeIsWrong = value == "error"
+		v.strange = value
 		return nil
 	case "mode":
 		return badRequest("not-supported", "mode is not supported yet; leave it out for a general check")

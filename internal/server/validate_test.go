@@ -345,6 +345,12 @@ func TestValidateForPrograms(t *testing.T) {
 			"warning not-supported unknown-extension Patient.extension[0] 2 14"},
 		{"strange extension refused", "Patient", profile + "&unknown-extensions=error", strings.Replace(strange, "\n", "\"name\":[{\"text\":\"A\"}],\n", 1),
 			"error extension unknown-extension Patient.extension[0] 2 14"},
+		{"strange modifier", "Patient", "", strings.Replace(strange, "ext", "modifierExt", 1), "error extension unknown-extension Patient.modifierExtension[0] 2 22"},
+		{"strange modifier allowed", "Patient", "?unknown-extensions=warning", strings.Replace(strange, "ext", "modifierExt", 1), "warning not-supported unknown-extension Patient.modifierExtension[0] 2 22"},
+		{"strange modifiers", "Patient", "", `{"resourceType":"Patient","extension":[{"url":"http://a.example/x","valueCode":"a"}],` + "\n" +
+			`"modifierExtension":[{"url":"http://a.example/x","valueCode":"a"},` + "\n" + `{"url":"x","valueCode":"a"}],` + "\n" + `"contact":[{"name":{"text":"A"},"modifierExtension":[{"url":"http://a.example/x","valueCode":"a"}]}]}`,
+			"error extension unknown-extension Patient.contact[0].modifierExtension[0] 4 54\nerror extension unknown-extension Patient.modifierExtension[0] 2 22\n" +
+				"error extension unknown-extension Patient.modifierExtension[1] 3 1\nwarning not-supported unknown-extension Patient.extension[0] 1 40"},
 		{"FHIR and the profile", "Patient", profile, `{"resourceType":"Patient","gender":"M"}`,
 			"error invalid not-in-value-set Patient.gender 1 36\nerror invalid required Patient.name 1 1"},
 		{"wrong date and a rule", "Patient", profile, `{"resourceType":"Patient","birthDate":"1/2/2000","name":[{"use":"nickname","text":"A"}]}`,
