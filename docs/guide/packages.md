@@ -53,6 +53,7 @@ openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0
 
 - The tenant also gets everything the package depends on.
 - A tenant can't see packages that only others use. PostgreSQL enforces this.
+- With a token, `GET /clinic/fhir/metadata` lists the profiles, as `supportedProfile` of each record type.
 - A change works at once, without a restart. Records that are already saved are not checked again.
 - Each change is saved in the tenant's audit.
 - These commands need the owner's database address, like `openfmr tenant`.
