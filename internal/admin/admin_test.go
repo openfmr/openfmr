@@ -152,7 +152,8 @@ func TestManageTenant(t *testing.T) {
 		w.do(400, "PATCH", "tenants/clinic", `{"name":"Not saved","follows":[`+bad+`]}`)
 	}
 	w.has(w.do(200, "PATCH", "tenants/clinic", `{"auditDays":0}`), `"follows":["http://example.org/server|1.0"`, `"name":"New"`)
-	w.has(w.do(200, "PATCH", "tenants/clinic", `{"follows":[]}`), `"follows":[]`)
+	w.has(w.do(200, "PATCH", "tenants/clinic", `{"follows":[],"publicMetadata":true}`), `"follows":[]`, `"publicMetadata":true`)
+	w.has(w.do(200, "PATCH", "tenants/clinic", `{"publicMetadata":false}`), `"publicMetadata":false`)
 
 	w.has(w.do(200, "GET", "tenants/clinic/emergencies?all=true", ""), `{"emergencies":[]}`)
 	w.do(404, "GET", "tenants/clinic/emergencies?after=x", "")
@@ -186,7 +187,7 @@ func TestManageTenant(t *testing.T) {
 	w.do(204, "DELETE", "tenants/clinic/webhooks/lab", "")
 	w.has(w.do(200, "GET", "tenants/clinic/webhooks", ""), `{"webhooks":[]}`)
 
-	w.audited("clinic", "tenant-create:1 issuer-set:2 tenant-change:5 webhook-create:1 webhook-change:1 webhook-retry:1 webhook-delete:1")
+	w.audited("clinic", "tenant-create:1 issuer-set:2 tenant-change:6 webhook-create:1 webhook-change:1 webhook-retry:1 webhook-delete:1")
 }
 
 // audited checks how often each action is in the audit, always with the name of the administrator.

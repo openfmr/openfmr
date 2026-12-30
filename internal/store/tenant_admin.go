@@ -56,10 +56,11 @@ type TenantInfo struct {
 	RefuseProfileErrors  bool
 	AuditDays            int      // 0 means for ever
 	Follows              []string // definitions of a server that it says it follows, for /metadata
+	PublicMetadata       bool     // /metadata shows them and its packages without a token
 	Created              time.Time
 }
 
-const tenantInfo = `SELECT slug, name, timezone, status = 'suspended', refuse_profile_errors, coalesce(audit_days, 0), follows, created_at FROM tenant `
+const tenantInfo = `SELECT slug, name, timezone, status = 'suspended', refuse_profile_errors, coalesce(audit_days, 0), follows, public_metadata, created_at FROM tenant `
 
 // CreateTenant adds a tenant with a slug, a name and a time zone. The zone can't be changed later,
 // because dates that are already saved were understood with it.
@@ -110,6 +111,7 @@ type TenantChange struct {
 	RefuseProfileErrors *bool
 	AuditDays           *int
 	Follows             *[]string // all of them; an empty list removes them
+	PublicMetadata      *bool
 }
 
 // ChangeTenant changes the settings of a tenant, all or none. A suspended tenant refuses every
@@ -133,8 +135,9 @@ func ChangeTenant(ctx context.Context, conn *pgx.Conn, slug string, c TenantChan
 				status = CASE $3::boolean WHEN true THEN 'suspended' WHEN false THEN 'active' ELSE status END,
 				refuse_profile_errors = coalesce($4, refuse_profile_errors),
 				audit_days = CASE WHEN $5::int IS NULL THEN audit_days ELSE nullif($5, 0) END,
-				follows = coalesce($6, follows)
-			WHERE tenant_id = $1`, tenant, c.Name, c.Suspended, c.RefuseProfileErrors, c.AuditDays, c.Follows)
+				follows = coalesce($6, follows),
+				public_metadata = coalesce($7, public_metadata)
+			WHERE tenant_id = $1`, tenant, c.Name, c.Suspended, c.RefuseProfileErrors, c.AuditDays, c.Follows, c.PublicMetadata)
 		if err != nil {
 			return err
 		}
@@ -153,6 +156,9 @@ func ChangeTenant(ctx context.Context, conn *pgx.Conn, slug string, c TenantChan
 		}
 		if c.Follows != nil {
 			changes = append(changes, "follows="+strings.Join(*c.Follows, ","))
+		}
+		if c.PublicMetadata != nil {
+			changes = append(changes, fmt.Sprint("public-metadata=", *c.PublicMetadata))
 		}
 		return commandAudit(ctx, tx, tenant, "tenant-change", strings.Join(changes, " "))
 	})

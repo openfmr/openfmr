@@ -184,6 +184,40 @@ func TestProfiles(t *testing.T) {
 	if a, b, public := follows("aa"), follows("bb"), follows("aa", "Authorization: Bearer x"); a != "["+definitionOfServer+"]" || b != "<nil>" || public != "<nil>" {
 		t.Errorf("instantiates = %s, of another tenant %s, without a token %s", a, b, public)
 	}
+	// It can show all this to everybody. That changes nothing for others, and ends when it is suspended.
+	token := w.token
+	w.token = ""
+	anybody := func(tenant string) string {
+		return strings.ReplaceAll(string(w.want(w.do("GET", "/"+tenant+"/fhir/metadata", ""), 200).body), "/"+tenant+"/", "/x/")
+	}
+	set := func(tenant string, c store.TenantChange) {
+		if err := store.ChangeTenant(t.Context(), w.admin, tenant, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := anybody("nobody")
+	if anybody("aa") != unknown || strings.Contains(unknown, "national-patient") {
+		t.Error("/metadata tells anybody whether a tenant exists")
+	}
+	set("aa", store.TenantChange{PublicMetadata: new(true)})
+	for _, headers := range [][]string{nil, {"Authorization: Bearer x"}} {
+		if got := follows("aa", headers...) + profiles("aa", headers...); got != "["+definitionOfServer+"]Patient["+national+"]" {
+			t.Errorf("a public /metadata shows %s", got)
+		}
+	}
+	w.want(w.do("GET", "/aa/fhir/Patient", ""), 401)
+	if anybody("bb") != unknown {
+		t.Error("another tenant is public too")
+	}
+	set("aa", store.TenantChange{Suspended: new(true)})
+	if anybody("aa") != unknown {
+		t.Error("/metadata of a suspended tenant shows that it exists")
+	}
+	set("aa", store.TenantChange{Suspended: new(false), PublicMetadata: new(false)})
+	if anybody("aa") != unknown {
+		t.Error("/metadata is still public")
+	}
+	w.token = token
 
 	const good = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]},"birthDate":"2000-01-01"}`
 	const bad = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]}}`

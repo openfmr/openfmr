@@ -227,6 +227,10 @@
                       "type": "string"
                     },
                     "description": "The addresses of the definitions of a server (CapabilityStatement) that it follows, such as one that its country publishes. Shown as instantiates in /metadata, to callers with a token. OpenFMR can't check the claim. This replaces the list; an empty one removes it"
+                  },
+                  "publicMetadata": {
+                    "type": "boolean",
+                    "description": "Show in /metadata what its packages define and what it follows, also without a token. Then anybody can see that this organisation exists"
                   }
                 }
               }
@@ -1796,6 +1800,10 @@
               "type": "string"
             },
             "description": "The definitions of a server that it says it follows"
+          },
+          "publicMetadata": {
+            "type": "boolean",
+            "description": "/metadata shows what is special about it also without a token"
           }
         },
         "required": [
@@ -1806,6 +1814,7 @@
           "refuseProfileErrors",
           "auditDays",
           "follows",
+          "publicMetadata",
           "created"
         ]
       },

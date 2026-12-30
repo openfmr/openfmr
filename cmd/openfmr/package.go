@@ -29,6 +29,10 @@ Usage:
                                                             a server. OpenFMR can't check that, so test it first
   openfmr package follow -slug clinic                       show those it follows
   openfmr package follow -slug clinic -none                 say so no longer
+  openfmr package metadata -slug clinic -show everyone      show in /metadata what the packages define and what it
+                                                            follows, also without a token. Then anybody can see
+                                                            that this tenant exists
+  openfmr package metadata -slug clinic -show callers       show them only to callers with a token (normal)
   openfmr package list                                      show every package
   openfmr package list -slug clinic                         show those a tenant uses
   openfmr package search -slug clinic                       show what a tenant can search by because of them
@@ -36,13 +40,13 @@ Usage:
 "add" stops when something that a package depends on is missing. With -allow-missing it goes on,
 and "list" shows what is missing.
 `
-	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "follow", "list", "search"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "follow", "metadata", "list", "search"}, args[0]) {
 		fmt.Fprint(out, help)
 		return errUsage
 	}
 	flags := flag.NewFlagSet("package "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
-	var slug, onError string
+	var slug, onError, show string
 	var allowMissing, none bool
 	if args[0] == "add" {
 		flags.BoolVar(&allowMissing, "allow-missing", false, "go on without packages that these depend on")
@@ -51,6 +55,9 @@ and "list" shows what is missing.
 	}
 	if args[0] == "check" {
 		flags.StringVar(&onError, "errors", "", "refuse or allow: what to do with a record that breaks a profile")
+	}
+	if args[0] == "metadata" {
+		flags.StringVar(&show, "show", "", "everyone or callers: who sees what is special about this tenant")
 	}
 	if args[0] == "follow" {
 		flags.BoolVar(&none, "none", false, "follow no definition any more")
@@ -73,6 +80,7 @@ and "list" shows what is missing.
 			files = append(files, f)
 		}
 	case args[0] == "list" && n == 0:
+	case args[0] == "metadata" && n == 0 && slug != "" && (show == "everyone" || show == "callers"):
 	case args[0] == "follow" && slug != "" && !(none && n > 0):
 	case args[0] == "search" && n == 0 && slug != "":
 	case args[0] == "check" && n == 0 && slug != "" && (onError == "refuse" || onError == "allow"):
@@ -127,6 +135,9 @@ and "list" shows what is missing.
 		err = store.StopPackage(ctx, conn, slug, id)
 	case "check":
 		err = store.RefuseProfileErrors(ctx, conn, slug, onError == "refuse")
+	case "metadata":
+		public := show == "everyone"
+		err = store.ChangeTenant(ctx, conn, slug, store.TenantChange{PublicMetadata: &public})
 	case "follow":
 		if flags.NArg() == 0 && !none {
 			t, err := store.ShowTenant(ctx, conn, slug)

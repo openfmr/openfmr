@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/openfmr/openfmr/internal/fhir"
@@ -119,36 +120,38 @@ func (s *Server) metadata(r *request) *response {
 }
 
 // ofTenant returns the search parameters and, by type, the profiles that the tenant has from packages,
-// and the definitions of a server that it follows. They are only for callers with a valid token.
-// Everybody else gets the public answer.
+// and the definitions of a server that it follows. They are for callers with a valid token, and for
+// everybody if the tenant wants that. Others get the same answer for each tenant, and for none.
 func (s *Server) ofTenant(r *request) (set *search.Set, profiles map[string][]any, follows []any) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		return nil, nil, nil
-	}
-	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), header)
+	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), r.Header.Get("Authorization"))
+	tenant := p.Tenant
 	if err != nil {
-		return nil, nil, nil
+		tenant, err = s.store.PublicTenant(r.Context(), r.PathValue("tenant"))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, nil
+		}
 	}
-	err = s.store.InTenant(r.Context(), p.Tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
-		set = tx.SearchSet()
-		list, err := tx.Profiles(r.Context())
-		if err != nil {
-			return err
-		}
-		claims, err := tx.Follows(r.Context())
-		if err != nil {
-			return err
-		}
-		for _, one := range claims {
-			follows = append(follows, one)
-		}
-		profiles = map[string][]any{}
-		for _, one := range list {
-			profiles[one.Type] = append(profiles[one.Type], one.URL)
-		}
-		return nil
-	})
+	if err == nil {
+		err = s.store.InTenant(r.Context(), tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
+			set = tx.SearchSet()
+			list, err := tx.Profiles(r.Context())
+			if err != nil {
+				return err
+			}
+			claims, err := tx.Follows(r.Context())
+			if err != nil {
+				return err
+			}
+			for _, one := range claims {
+				follows = append(follows, one)
+			}
+			profiles = map[string][]any{}
+			for _, one := range list {
+				profiles[one.Type] = append(profiles[one.Type], one.URL)
+			}
+			return nil
+		})
+	}
 	if err != nil {
 		s.log.Error("could not read what is special about the tenant", "request", r.id, "error", err)
 	}

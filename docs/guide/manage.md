@@ -63,7 +63,7 @@ They start with `/admin/v1`. Bodies and answers are JSON, and [admin.openapi.jso
 | Address | Does |
 |---|---|
 | `GET` `POST` `/tenants` | Lists organisations, or adds one |
-| `GET` `PATCH` `/tenants/{slug}` | Shows or changes one: `name`, `suspended`, `refuseProfileErrors`, `auditDays`, [`follows`](packages.md#say-which-national-definition-you-follow) |
+| `GET` `PATCH` `/tenants/{slug}` | Shows or changes one: `name`, `suspended`, `refuseProfileErrors`, `auditDays`, [`follows`](packages.md#say-which-national-definition-you-follow), [`publicMetadata`](packages.md#show-it-to-everyone) |
 | `GET` `POST` `/tenants/{slug}/issuers` | Lists login servers; adds or changes one. `teamClaim` names the claim with the teams of a user |
 | `GET` `/tenants/{slug}/access` | Lists the users and apps that have an entry |
 | `GET` `PUT` `PATCH` `/tenants/{slug}/access/user?issuer=...&user=...` | Shows one entry, replaces it, or changes it with `{"add":[...]}` or `{"remove":[...]}` |

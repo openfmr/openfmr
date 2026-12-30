@@ -111,8 +111,21 @@ openfmr package follow -slug clinic -none
 The first command sets the list, with up to 10 addresses. The second shows it, and the third empties it.
 
 - **It is your claim, and OpenFMR can't check it.** It changes nothing else about how the server works.
-- `/metadata` shows it as `instantiates`, to callers with a token. Without one, the answer is the same for every organisation, so it shows neither this nor your profiles. Some test tools, such as Inferno, ask without a token and don't see them.
+- `/metadata` shows it as `instantiates`, to callers with a token. [You can show it to everyone](#show-it-to-everyone).
 - For one version only, add it to the address in quotes: `"http://example.org/server|1.0"`.
+
+## Show it to everyone
+
+`/metadata` is public in FHIR. But without a token, OpenFMR gives the same answer for every address, so that nobody can find out which organisations are on your server or which packages they use. Some national programmes and test tools, such as Inferno, ask without a token and expect more. An organisation can allow that:
+
+```sh skip
+openfmr package metadata -slug clinic -show everyone
+openfmr package metadata -slug clinic -show callers
+```
+
+- With `everyone`, **anybody who can reach the server sees** that this organisation exists, its profiles and search parameters from packages, and the definitions it follows. Never put anything secret in the name of a package's profile.
+- It shows no records, no users and no name of the organisation. Everything else still needs a token.
+- `callers` is the normal setting, and goes back to it.
 
 ## What is kept
 
