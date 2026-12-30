@@ -24,6 +24,11 @@ Usage:
   openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0   undo "use"
   openfmr package check -slug clinic -errors refuse         do not save records that break a profile they name
   openfmr package check -slug clinic -errors allow          save them all the same (normal)
+  openfmr package follow -slug clinic http://example.org/CapabilityStatement/server
+                                                            say in /metadata that it follows this definition of
+                                                            a server. OpenFMR can't check that, so test it first
+  openfmr package follow -slug clinic                       show those it follows
+  openfmr package follow -slug clinic -none                 say so no longer
   openfmr package list                                      show every package
   openfmr package list -slug clinic                         show those a tenant uses
   openfmr package search -slug clinic                       show what a tenant can search by because of them
@@ -31,14 +36,14 @@ Usage:
 "add" stops when something that a package depends on is missing. With -allow-missing it goes on,
 and "list" shows what is missing.
 `
-	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "list", "search"}, args[0]) {
+	if len(args) == 0 || !slices.Contains([]string{"add", "use", "stop", "check", "follow", "list", "search"}, args[0]) {
 		fmt.Fprint(out, help)
 		return errUsage
 	}
 	flags := flag.NewFlagSet("package "+args[0], flag.ContinueOnError)
 	flags.SetOutput(out)
 	var slug, onError string
-	var allowMissing bool
+	var allowMissing, none bool
 	if args[0] == "add" {
 		flags.BoolVar(&allowMissing, "allow-missing", false, "go on without packages that these depend on")
 	} else {
@@ -46,6 +51,9 @@ and "list" shows what is missing.
 	}
 	if args[0] == "check" {
 		flags.StringVar(&onError, "errors", "", "refuse or allow: what to do with a record that breaks a profile")
+	}
+	if args[0] == "follow" {
+		flags.BoolVar(&none, "none", false, "follow no definition any more")
 	}
 	if err := flags.Parse(args[1:]); errors.Is(err, flag.ErrHelp) {
 		return nil
@@ -65,6 +73,7 @@ and "list" shows what is missing.
 			files = append(files, f)
 		}
 	case args[0] == "list" && n == 0:
+	case args[0] == "follow" && slug != "" && !(none && n > 0):
 	case args[0] == "search" && n == 0 && slug != "":
 	case args[0] == "check" && n == 0 && slug != "" && (onError == "refuse" || onError == "allow"):
 	case (args[0] == "use" || args[0] == "stop") && n == 1 && slug != "":
@@ -118,6 +127,22 @@ and "list" shows what is missing.
 		err = store.StopPackage(ctx, conn, slug, id)
 	case "check":
 		err = store.RefuseProfileErrors(ctx, conn, slug, onError == "refuse")
+	case "follow":
+		if flags.NArg() == 0 && !none {
+			t, err := store.ShowTenant(ctx, conn, slug)
+			if err != nil {
+				return err
+			}
+			if len(t.Follows) == 0 {
+				fmt.Fprintln(out, "none")
+			}
+			for _, one := range t.Follows {
+				fmt.Fprintln(out, one)
+			}
+			return nil
+		}
+		list := append([]string{}, flags.Args()...)
+		err = store.ChangeTenant(ctx, conn, slug, store.TenantChange{Follows: &list})
 	case "search":
 		list, err := store.ListOwnSearch(ctx, conn, slug)
 		if err != nil {

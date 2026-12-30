@@ -170,6 +170,21 @@ func TestProfiles(t *testing.T) {
 		t.Errorf("/metadata shows the profiles of a tenant to anybody: %s", got)
 	}
 
+	// A tenant can say which definition of a server it follows. Nobody else sees or gets that claim.
+	follows := func(tenant string, headers ...string) string {
+		return fmt.Sprint(w.want(w.do("GET", "/"+tenant+"/fhir/metadata", "", headers...), 200).json(t)["instantiates"])
+	}
+	const definitionOfServer = "http://example.org/CapabilityStatement/server"
+	if got := follows("aa"); got != "<nil>" {
+		t.Errorf("a tenant claims %s because of its package", got)
+	}
+	if err := store.ChangeTenant(t.Context(), w.admin, "aa", store.TenantChange{Follows: &[]string{definitionOfServer}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, public := follows("aa"), follows("bb"), follows("aa", "Authorization: Bearer x"); a != "["+definitionOfServer+"]" || b != "<nil>" || public != "<nil>" {
+		t.Errorf("instantiates = %s, of another tenant %s, without a token %s", a, b, public)
+	}
+
 	const good = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]},"birthDate":"2000-01-01"}`
 	const bad = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]}}`
 	const unnamed = `{"resourceType":"Patient"}`

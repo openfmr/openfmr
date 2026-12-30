@@ -14,7 +14,7 @@ func (s *Server) metadata(r *request) *response {
 	if !wantsJSON(r) {
 		return problemResponse(errOnlyJSON)
 	}
-	set, profiles := s.fromPackages(r)
+	set, profiles, follows := s.ofTenant(r)
 	interactions := []any{}
 	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "history-type", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
@@ -81,7 +81,7 @@ func (s *Server) metadata(r *request) *response {
 		}
 		resources = append(resources, resource)
 	}
-	body, err := fhir.Marshal(fhir.Object{
+	statement := fhir.Object{
 		"resourceType": "CapabilityStatement",
 		"status":       "active",
 		"experimental": true,
@@ -107,30 +107,41 @@ func (s *Server) metadata(r *request) *response {
 				"documentation": "Supports _type, _since and _outputFormat. The files can be saved again with POST [base]/$import, for which FHIR has no definition.",
 			}},
 		}},
-	})
+	}
+	if len(follows) > 0 {
+		statement["instantiates"] = follows
+	}
+	body, err := fhir.Marshal(statement)
 	if err != nil {
 		return problemResponse(errInternal)
 	}
 	return &response{status: http.StatusOK, body: body}
 }
 
-// fromPackages returns the search parameters and, by type, the profiles that the tenant has from
-// packages, if the caller may know them: they are only for those with a valid token. Everybody else
-// gets the public answer.
-func (s *Server) fromPackages(r *request) (set *search.Set, profiles map[string][]any) {
+// ofTenant returns the search parameters and, by type, the profiles that the tenant has from packages,
+// and the definitions of a server that it follows. They are only for callers with a valid token.
+// Everybody else gets the public answer.
+func (s *Server) ofTenant(r *request) (set *search.Set, profiles map[string][]any, follows []any) {
 	header := r.Header.Get("Authorization")
 	if header == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), header)
 	if err != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	err = s.store.InTenant(r.Context(), p.Tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
 		set = tx.SearchSet()
 		list, err := tx.Profiles(r.Context())
 		if err != nil {
 			return err
+		}
+		claims, err := tx.Follows(r.Context())
+		if err != nil {
+			return err
+		}
+		for _, one := range claims {
+			follows = append(follows, one)
 		}
 		profiles = map[string][]any{}
 		for _, one := range list {
@@ -139,7 +150,7 @@ func (s *Server) fromPackages(r *request) (set *search.Set, profiles map[string]
 		return nil
 	})
 	if err != nil {
-		s.log.Error("could not read what the packages define", "request", r.id, "error", err)
+		s.log.Error("could not read what is special about the tenant", "request", r.id, "error", err)
 	}
-	return set, profiles
+	return set, profiles, follows
 }

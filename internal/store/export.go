@@ -49,7 +49,8 @@ type exportedTenant struct {
 	Slug, Name          string
 	Timezone, Status    string
 	RefuseProfileErrors bool
-	AuditDays           *int // nil means for ever
+	AuditDays           *int     // nil means for ever
+	Follows             []string `json:",omitempty"`
 	CreatedAt           time.Time
 	Address             string // the FHIR address, which records can contain
 	ExportedAt          time.Time
@@ -202,8 +203,8 @@ func (e *exporter) each(count *int, sql string, targets []any, row func() (line,
 
 func (e *exporter) settings(publicURL string) error {
 	t := exportedTenant{Format: exportFormat, ExportedAt: time.Now().UTC()}
-	err := e.each(nil, `SELECT slug, name, timezone, status, refuse_profile_errors, audit_days, created_at FROM tenant WHERE tenant_id = $1`,
-		[]any{&t.Slug, &t.Name, &t.Timezone, &t.Status, &t.RefuseProfileErrors, &t.AuditDays, &t.CreatedAt}, func() (line, error) {
+	err := e.each(nil, `SELECT slug, name, timezone, status, refuse_profile_errors, audit_days, follows, created_at FROM tenant WHERE tenant_id = $1`,
+		[]any{&t.Slug, &t.Name, &t.Timezone, &t.Status, &t.RefuseProfileErrors, &t.AuditDays, &t.Follows, &t.CreatedAt}, func() (line, error) {
 			t.Address = tenantBase(publicURL, t.Slug)
 			return line{Tenant: &t}, nil
 		})
@@ -570,9 +571,9 @@ func (r *restorer) create(t *exportedTenant) (err error) {
 	if t.Address != r.base {
 		r.done.OldAddress = t.Address
 	}
-	err = r.tx.QueryRow(r.ctx, `INSERT INTO tenant (slug, name, timezone, status, refuse_profile_errors, audit_days, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (slug) DO NOTHING RETURNING tenant_id`,
-		r.done.Slug, t.Name, t.Timezone, t.Status, t.RefuseProfileErrors, t.AuditDays, t.CreatedAt).Scan(&r.tenant)
+	err = r.tx.QueryRow(r.ctx, `INSERT INTO tenant (slug, name, timezone, status, refuse_profile_errors, audit_days, created_at, follows)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, coalesce($8::text[], '{}')) ON CONFLICT (slug) DO NOTHING RETURNING tenant_id`,
+		r.done.Slug, t.Name, t.Timezone, t.Status, t.RefuseProfileErrors, t.AuditDays, t.CreatedAt, t.Follows).Scan(&r.tenant)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("there is a tenant called %q already; choose another name with -slug", r.done.Slug)
 	} else if err != nil {
