@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -284,7 +285,7 @@ const (
 // the library failed. terms may be nil.
 func CheckProfiles(o Object, urls []string, library Library, terms Terminology) ([]Finding, error) {
 	steps := maxSteps
-	c := &checker{library: library, terms: terms, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}, stored: map[Question]answer{}}
+	c := &checker{library: library, terms: terms, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}, stored: map[Question]answer{}, together: map[string]bool{}, whole: o}
 	typ, _ := o["resourceType"].(string)
 	if typ == "Bundle" {
 		for _, e := range objects(o["entry"]) {
@@ -352,6 +353,9 @@ type checker struct {
 	entries  map[string]Object   // of a Bundle, by fullUrl
 	looked   map[string]bool     // addresses of extensions and code systems
 	stored   map[Question]answer // about codes that are not in memory
+	asked    int                 // how many of them one by one
+	together map[string]bool     // code systems whose codes in this resource were looked up together
+	whole    Object              // the resource that is checked
 
 	scope   *scope
 	current Item
@@ -527,15 +531,58 @@ func isExpression(system, code string) bool {
 	return false
 }
 
-// maxStored is how many questions one resource can ask about codes that are not in memory.
-const maxStored = 2000
+const (
+	maxStored   = 2000  // how many questions one resource can ask, one by one, about codes that are not in memory
+	maxTogether = 20000 // how many of its codes are looked up together
+)
 
 // has reports whether a complete code system has a code.
 func (c *checker) has(s *CodeSystem, url, code string) answer {
 	if s.stored == nil {
 		return is(s.has(code))
 	}
-	return c.askStored(url, code, "", func() (bool, error) { return s.stored.Has(code) })
+	if !c.together[url] {
+		c.together[url] = true
+		c.lookUpTogether(s, url)
+	}
+	return c.askStored(url, code, "", func() (bool, error) {
+		found, err := s.stored.Have([]string{code})
+		return found[code], err
+	})
+}
+
+// lookUpTogether asks once about all codes that the resource has from a code system. One question for
+// each would take long, and the database transaction is open all that time.
+func (c *checker) lookUpTogether(s *CodeSystem, url string) {
+	codes := map[string]bool{}
+	var walk func(v any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case Object:
+			if code, _ := v["code"].(string); code != "" && v["system"] == url && len(codes) < maxTogether && !isExpression(url, code) {
+				codes[code] = true
+			}
+			for _, x := range v {
+				walk(x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(x)
+			}
+		}
+	}
+	walk(c.whole)
+	if len(codes) == 0 || c.err != nil {
+		return
+	}
+	found, err := s.stored.Have(slices.Collect(maps.Keys(codes)))
+	if err != nil {
+		c.err = err
+		return
+	}
+	for code := range codes {
+		c.stored[Question{System: url, Code: code}] = is(found[code])
+	}
 }
 
 // lets reports whether a filter lets a code of a complete code system through.
@@ -575,9 +622,10 @@ func (c *checker) askStored(url, code, parent string, find func() (bool, error))
 	if a, ok := c.stored[key]; ok {
 		return a
 	}
-	if c.err != nil || len(c.stored) >= maxStored || isExpression(url, code) {
+	if c.err != nil || c.asked >= maxStored || isExpression(url, code) {
 		return unknown
 	}
+	c.asked++
 	found, err := find()
 	if err != nil {
 		c.err = err
@@ -1525,8 +1573,8 @@ type CodeSystem struct {
 
 // Codes are the codes of a code system that is too large to be in memory.
 type Codes interface {
-	Has(code string) (bool, error)
-	Under(code, parent string) (bool, error) // whether code is a narrower meaning of parent
+	Have(codes []string) (map[string]bool, error) // those that exist
+	Under(code, parent string) (bool, error)      // whether code is a narrower meaning of parent
 }
 
 // With returns the code system with codes that are looked up when they are needed.
