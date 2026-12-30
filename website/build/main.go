@@ -124,7 +124,7 @@ func build(out string) error {
 	if files, err := os.ReadDir(out); err == nil && len(files) > 0 {
 		return fmt.Errorf("%s is not empty", out)
 	}
-	for _, name := range []string{"index.html", "style.css", "logo.svg", "robots.txt", "share.png", "fonts/figtree.woff2", "fonts/OFL.txt"} {
+	for _, name := range []string{"index.html", "style.css", "site.js", "logo.svg", "robots.txt", "share.png", "fonts/figtree.woff2", "fonts/OFL.txt"} {
 		b, err := os.ReadFile(filepath.Join(root, "website", name))
 		if err != nil {
 			return err

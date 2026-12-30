@@ -11,28 +11,22 @@
 <meta property="og:url" content="https://openfmr.org/">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://openfmr.org/share.png">
-<meta name="theme-color" content="#0a3d45">
+<meta name="theme-color" content="#05262c">
 <link rel="icon" href="logo.svg" type="image/svg+xml">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="style.css?v=4">
+<script src="site.js?v=1" defer></script>
 </head>
 <body>
+<a class="skip" href="#text">Skip to the text</a>
+<header class="hero">
 <nav aria-label="Main">
-<a class="logo" href="/"><img src="logo.svg" alt="" width="40" height="40"><span>open<b>FMR</b></span></a>
+<a class="logo" href="/"><svg viewBox="0 0 64 64" width="40" height="40" aria-hidden="true"><path d="M44 53.5A25 25 0 1 1 55.5 40.5" fill="none" stroke="#9fd8cf" stroke-width="6" stroke-linecap="round"/><circle cx="44" cy="53.5" r="6" fill="#9fd8cf"/><circle cx="55.5" cy="40.5" r="6" fill="#9fd8cf"/><circle cx="32" cy="32" r="10" fill="#d8262c"/></svg><span>open<b>FMR</b></span></a>
 <a href="#try">Try it</a>
 <a href="#today">What it does</a>
 <a href="/guide/">Guides</a>
 <a href="https://github.com/openfmr/openfmr">GitHub</a>
 </nav>
-
-<main>
-<header class="band hero">
-<div>
-<h1>A health record server that anyone can run</h1>
-<p>OpenFMR stores and finds health records in FHIR R4, the open standard. It is one program and a PostgreSQL database, for any country and any programming language.</p>
-<div class="actions"><a class="main" href="#try">Try it on your computer</a><a class="other" href="https://github.com/openfmr/openfmr">See the code</a></div>
-<p class="early">No outside security review and no large load test has been done yet. <a href="/guide/scope/">What is ready</a></p>
-</div>
-<svg viewBox="0 0 600 580" role="img" aria-label="Eight kinds of health record, such as Encounter and Observation, each linked to one Patient">
+<div class="scene" role="img" aria-label="Eight kinds of health record, such as Encounter and Observation, each linked to one Patient. Many other patients are in the distance."><canvas></canvas><noscript><svg viewBox="0 0 600 580" aria-hidden="true">
 <g stroke="#2a8f86" stroke-width="2.5"><path d="M450 140L300 78"/><path d="M512 290L300 78"/><path d="M450 440L300 78"/><path d="M450 440L512 290"/><path d="M88 290L300 78"/><path d="M150 140L300 78"/><path d="M150 140L450 140"/><path d="M300 502L300 78"/><path d="M88 290L512 290"/></g>
 <g stroke="#9fd8cf" stroke-width="5"><path d="M300 78L300 290"/><path d="M450 140L300 290"/><path d="M512 290L300 290"/><path d="M450 440L300 290"/><path d="M300 502L300 290"/><path d="M150 440L300 290"/><path d="M88 290L300 290"/><path d="M150 140L300 290"/></g>
 <rect x="240" y="56" width="120" height="44" rx="22" fill="#fff"/><text x="300" y="84" text-anchor="middle" fill="#0a3d45">Encounter</text>
@@ -43,14 +37,21 @@
 <rect x="47" y="418" width="207" height="44" rx="22" fill="#fff"/><text x="150" y="446" text-anchor="middle" fill="#0a3d45">AllergyIntolerance</text>
 <rect x="4" y="268" width="197" height="44" rx="22" fill="#fff"/><text x="103" y="296" text-anchor="middle" fill="#0a3d45">MedicationRequest</text>
 <rect x="56" y="118" width="188" height="44" rx="22" fill="#fff"/><text x="150" y="146" text-anchor="middle" fill="#0a3d45">DiagnosticReport</text>
-<circle cx="300" cy="290" r="66" fill="#b91419"/><text x="300" y="299" text-anchor="middle" fill="#fff" style="font-size:26px;font-weight:800">Patient</text></svg>
+<circle cx="300" cy="290" r="66" fill="#b91419"/><text x="300" y="299" text-anchor="middle" fill="#fff" style="font-size:26px;font-weight:800">Patient</text></svg></noscript></div>
+<div class="opening" id="text">
+<h1>A health record server that anyone can run</h1>
+<p>OpenFMR stores and finds health records in FHIR R4, the open standard. It is one program and a PostgreSQL database, for any country and any programming language.</p>
+<div class="actions"><a class="main" href="#try">Try it on your computer</a><a class="other" href="https://github.com/openfmr/openfmr">See the code</a></div>
+<p class="early">No outside security review and no large load test has been done yet. <a href="/guide/scope/">What is ready</a></p>
+</div>
 </header>
 
+<main>
 <section class="band try" id="try">
 <div>
 <h2>Running in a few minutes</h2>
-<p>You need only Docker. The last command starts the server and its database, creates a practice organisation and gives you a login for testing. The first time takes a few minutes.</p>
-<p>It is plain web requests and JSON, so there is nothing of ours to install in your program. The same small app is ready to copy in <a href="https://github.com/openfmr/openfmr/tree/main/examples">Python, JavaScript, Java, C#, PHP, Go and curl</a>.</p>
+<p>You need only Docker. The last command of the first step starts the server and its database, creates a practice organisation and gives you a login for testing. The first time takes a few minutes.</p>
+<p>It is plain web requests and JSON or XML, so there is nothing of ours to install in your program. The same small app is ready to copy in <a href="https://github.com/openfmr/openfmr/tree/main/examples">Python, JavaScript, Java, C#, PHP, Go and curl</a>.</p>
 </div>
 <ol class="steps">
 <li><h3>Start the server</h3>
@@ -72,71 +73,100 @@ curl "http://127.0.0.1:8080/demo/fhir/Patient?name=exam" \
 </ol>
 </section>
 
-<section class="band facts" id="today">
-<h2>What it does today</h2>
-<dl class="figures">
-<div><dt>144</dt><dd>of the 146 FHIR R4 record types can be stored, from Patient to Medication</dd></div>
-<div><dt>2,701</dt><dd>of HL7’s 2,911 example files pass our checks. <a href="/guide/validation/">Why the others don’t</a></dd></div>
-<div><dt>1</dt><dd>program to install, plus PostgreSQL 16 or newer</dd></div>
-</dl>
-<div class="can">
-<div><h3>Checks every record</h3><p>Against HL7’s official definitions, before it is saved. A refused record gets a list of what is wrong and where.</p></div>
-<div><h3>Checks national profiles</h3><p>Load the FHIR packages of your country, and records are checked against its rules and code lists. <a href="/guide/validation/#national-profiles">What is checked</a></p></div>
-<div><h3>Searches by what your country adds</h3><p>A national package can define its own searches, such as patients by district. They work without stopping the server. <a href="/guide/packages/#search-by-what-a-package-defines">How it works</a></p></div>
-<div><h3>Checks without saving</h3><p>Send a record to <code>$validate</code> to test your own system’s data. The answer also says what was not checked. <a href="/guide/validation/#check-without-saving">How to use it</a></p></div>
-<div><h3>Limits who sees which patients</h3><p>A person or an app can be limited to certain patients, or a ward to the patients who are there now. All other patients’ records stay hidden, also from search results and totals. <a href="/guide/access/">How access works</a></p></div>
-<div><h3>Opens a patient in an emergency</h3><p>If you allow it, a doctor gives a reason and reaches one more patient for a few hours. Each use is listed for you to review. <a href="/guide/access/#in-an-emergency">How it works</a></p></div>
-<div><h3>Finds records strictly</h3><p>A misspelled search is an error. It never returns every patient by mistake. <a href="/guide/search/">What you can search for</a></p></div>
-<div><h3>Follows links between records</h3><p>Find test results by the patient’s name, or patients by their test results, in one search.</p></div>
-<div><h3>Keeps every version</h3><p>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</p></div>
-<div><h3>Saves all or nothing</h3><p>A whole visit can be sent in one request. If one record is wrong, none is saved. <a href="/guide/transactions/">How it works</a></p></div>
-<div><h3>Avoids duplicates</h3><p>A program can say “create this patient only if the number is new”. Even when two requests arrive together, one patient is created. <a href="/guide/changes/">How it works</a></p></div>
-<div><h3>Moves one organisation alone</h3><p>Save everything about it in one file, and restore it on any server, with its history, access rules and audit. <a href="/guide/backup/">Backup and restore</a></p></div>
-<div><h3>Moves records in and out</h3><p>Import and export many records as files in FHIR’s own format, which other systems can read too. <a href="/guide/bulk/">Moving many records</a></p></div>
-<div><h3>Can be managed by programs</h3><p>Add organisations and login services and choose who sees which patients over a separate, protected API. <a href="/guide/manage/">How it works</a></p></div>
-<div><h3>Tells your program about changes</h3><p>Get a signed message when a record changes, without health data in it. If your program is down, the server tries again for three days. <a href="/guide/notify/">How it works</a></p></div>
-<div><h3>Checks codes with your terminology server</h3><p>Connect one that knows SNOMED CT, LOINC or ICD, and wrong codes are found. Only the codes are sent to it. <a href="/guide/terminology/">How it works</a></p></div>
-<div><h3>Works in every script</h3><p>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</p></div>
-<div><h3>Uses the login you have</h3><p>It accepts tokens from any OpenID Connect login service, with SMART on FHIR permissions.</p></div>
-<div><h3>Works with any language</h3><p>Every change to OpenFMR is tested with the same app in seven languages. <a href="/guide/samples/">Samples of requests and answers</a></p></div>
-<div><h3>Runs on a small computer</h3><p>With one processor and 1 GB of memory to use, it needed at most 33 MB of that memory in our test, beside its database. <a href="https://github.com/openfmr/openfmr/blob/main/docs/benchmark.md">How we measured</a></p></div>
-</div>
-</section>
-
-<section class="band">
-<h2>What happens to each request</h2>
-<p class="lead">Protection is on from the first start. There is no setting to turn it off.</p>
+<section class="band request">
+<h2>Follow one request</h2>
+<p class="lead">A doctor’s app asks for test results. Protection is on from the first start, and there is no setting to turn it off.</p>
 <ol class="path">
-<li><h3>Who is asking?</h3><p>The token must come from a login service that this organisation has registered.</p></li>
-<li><h3>What may they do?</h3><p>The token lists the allowed actions for each record type.</p></li>
-<li><h3>Whose data?</h3><p>Only that organisation’s, which PostgreSQL enforces a second time. And only the patients this person or app may see.</p></li>
-<li><h3>Write it down</h3><p>Who asked, what for, and which patients were shown. If this can’t be saved, nothing is.</p></li>
-<li><h3>Answer</h3><p>Only after everything is safely stored.</p></li>
+<li><div><h3>Who is asking?</h3><p>The token must come from a login service that this organisation has registered.</p></div>
+<div class="view" role="img" aria-label="Example: a token for user dr-a from login.example.org, which the organisation demo has registered">
+<p class="ask">GET /demo/fhir/Observation?code=718-7</p>
+<p><span>from</span>https://login.example.org</p><p><span>user</span>dr-a</p><p class="yes">registered for “demo”</p></div></li>
+<li><div><h3>What may they do?</h3><p>The token lists the allowed actions for each record type.</p></div>
+<div class="view" role="img" aria-label="Example: the token allows reading and searching Observation and Patient records, but not changing them">
+<table aria-hidden="true"><tr><th></th><th>read</th><th>search</th><th>change</th></tr><tr><td>Observation</td><td class="yes"></td><td class="yes now"></td><td class="no"></td></tr><tr><td>Patient</td><td class="yes"></td><td class="yes"></td><td class="no"></td></tr></table></div></li>
+<li><div><h3>Whose data?</h3><p>Only that organisation’s, which PostgreSQL enforces a second time. And only the patients this person or app may see.</p></div>
+<div class="view people" role="img" aria-label="Example: of twelve patients, the doctor may see three. The others stay hidden">
+<i></i><i></i><i class="mine"></i><i></i><i></i><i class="mine"></i><i></i><i></i><i></i><i class="mine"></i><i></i><i></i><p>3 patients can be seen. The others stay hidden, also from totals.</p></div></li>
+<li><div><h3>Write it down</h3><p>Who asked, what for, and which patients were shown. If this can’t be saved, nothing is.</p></div>
+<div class="view" role="img" aria-label="Example of an audit record: user dr-a searched Observation, two patients were shown, and it succeeded">
+<p><span>who</span>dr-a</p><p><span>what</span>search Observation, code=718-7</p><p><span>shown</span>Patient/asha, Patient/bina</p><p class="yes">saved</p></div></li>
+<li><div><h3>Answer</h3><p>Only after everything is safely stored.</p></div>
+<div class="view" role="img" aria-label="Example answer: status 200 with a Bundle of two Observation records">
+<p class="ask">200 OK</p><p><span>Bundle</span>searchset</p><p><span>entry</span>Observation, for Patient/asha</p><p><span>entry</span>Observation, for Patient/bina</p></div></li>
 </ol>
 </section>
 
-<section class="band not">
+<section class="band proof">
+<div>
+<h2>2,701 of 2,911 official examples pass our checks</h2>
+<p class="lead">Each dot is an example file from HL7, the makers of FHIR. The 210 open ones don’t pass, nearly all because they break FHIR’s own rules. <a href="/guide/validation/">What is checked</a></p>
+<dl class="figures">
+<div><dt>144</dt><dd>of the 146 FHIR R4 record types can be stored, from Patient to Medication</dd></div>
+<div><dt>1</dt><dd>program to install, plus PostgreSQL 16 or newer</dd></div>
+</dl>
+</div>
+<svg viewBox="0 0 710 410" role="img" aria-label="2,911 dots. 2,701 are filled and 210 are open"><defs><pattern id="full" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="3.1" fill="#2a8f86"/></pattern><pattern id="open" width="10" height="10" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="2.6" fill="none" stroke="#b91419" stroke-width="1.1"/></pattern></defs><path fill="url(#full)" d="M0 0H710V380H30V390H0Z"/><path fill="url(#open)" d="M30 380H710V410H0V390H30Z"/></svg>
+</section>
+
+<section class="band today" id="today">
+<h2>What it does today</h2>
+<section class="group"><div><h3>Records you can trust</h3><p>Wrong data is stopped at the door.</p></div>
+<dl>
+<div><dt>Checks every record</dt><dd>Against HL7’s official definitions, before it is saved. A refused record gets a list of what is wrong and where.</dd></div>
+<div><dt>Checks national profiles</dt><dd>Load the FHIR packages of your country, and records are checked against its rules and code lists. <a href="/guide/validation/#national-profiles">What is checked</a></dd></div>
+<div><dt>Checks without saving</dt><dd>Send a record to <code>$validate</code> to test your own system’s data. The answer also says what was not checked. <a href="/guide/validation/#check-without-saving">How to use it</a></dd></div>
+<div><dt>Checks codes with your terminology server</dt><dd>Connect one that knows SNOMED CT, LOINC or ICD, and wrong codes are found. Only the codes are sent to it. <a href="/guide/terminology/">How it works</a></dd></div>
+<div><dt>Avoids duplicates</dt><dd>A program can say “create this patient only if the number is new”. Even when two requests arrive together, one patient is created. <a href="/guide/changes/">How it works</a></dd></div>
+<div><dt>Keeps every version</dt><dd>Changes and deletions keep the earlier versions. A program can ask not to overwrite a change it hasn’t seen.</dd></div>
+</dl></section>
+<section class="group"><div><h3>Patients who are protected</h3><p>Everyone sees only what they should.</p></div>
+<dl>
+<div><dt>Limits who sees which patients</dt><dd>A person or an app can be limited to certain patients, or a ward to the patients who are there now. All other patients’ records stay hidden, also from search results and totals. <a href="/guide/access/">How access works</a></dd></div>
+<div><dt>Opens a patient in an emergency</dt><dd>If you allow it, a doctor gives a reason and reaches one more patient for a few hours. Each use is listed for you to review. <a href="/guide/access/#in-an-emergency">How it works</a></dd></div>
+<div><dt>Finds records strictly</dt><dd>A misspelled search is an error. It never returns every patient by mistake. <a href="/guide/search/">What you can search for</a></dd></div>
+<div><dt>Uses the login you have</dt><dd>It accepts tokens from any OpenID Connect login service, with SMART on FHIR permissions.</dd></div>
+</dl></section>
+<section class="group"><div><h3>A base to build on</h3><p>Plain web requests, from any language.</p></div>
+<dl>
+<div><dt>Follows links between records</dt><dd>Find test results by the patient’s name, or patients by their test results, in one search.</dd></div>
+<div><dt>Searches by what your country adds</dt><dd>A national package can define its own searches, such as patients by district. They work without stopping the server. <a href="/guide/packages/#search-by-what-a-package-defines">How it works</a></dd></div>
+<div><dt>Saves all or nothing</dt><dd>A whole visit can be sent in one request. If one record is wrong, none is saved. <a href="/guide/transactions/">How it works</a></dd></div>
+<div><dt>Tells your program about changes</dt><dd>Get a signed message when a record changes, without health data in it. If your program is down, the server tries again for three days. <a href="/guide/notify/">How it works</a></dd></div>
+<div><dt>Speaks JSON and XML</dt><dd>Programs that use FHIR XML can send and get it everywhere that others use JSON. <a href="/guide/xml/">How to use XML</a></dd></div>
+<div><dt>Works in every script</dt><dd>Names in Devanagari, Arabic, Chinese and others are stored and searched as they are written.</dd></div>
+<div><dt>Works with any language</dt><dd>Every change to OpenFMR is tested with the same app in seven languages. <a href="/guide/samples/">Samples of requests and answers</a></dd></div>
+</dl></section>
+<section class="group"><div><h3>Simple to run</h3><p>One program and one database.</p></div>
+<dl>
+<div><dt>Runs on a small computer</dt><dd>With one processor and 1 GB of memory to use, it needed at most 33 MB of that memory in our test, beside its database. <a href="https://github.com/openfmr/openfmr/blob/main/docs/benchmark.md">How we measured</a></dd></div>
+<div><dt>Moves one organisation alone</dt><dd>Save everything about it in one file, and restore it on any server, with its history, access rules and audit. <a href="/guide/backup/">Backup and restore</a></dd></div>
+<div><dt>Moves records in and out</dt><dd>Import and export many records as files in FHIR’s own format, which other systems can read too. <a href="/guide/bulk/">Moving many records</a></dd></div>
+<div><dt>Can be managed by programs</dt><dd>Add organisations and login services and choose who sees which patients over a separate, protected API. <a href="/guide/manage/">How it works</a></dd></div>
+</dl></section>
+</section>
+
+<section class="band before">
 <div>
 <h2>What comes before version 1.0</h2>
 <p>Until this is done, whoever runs OpenFMR with real patients must judge the risk, and should have the installation tested by somebody independent first.</p>
 <p><a href="/guide/scope/">What is ready, and what we leave out</a></p>
 </div>
-<ol>
+<ul>
 <li>Load tests with many records and users</li>
 <li>A security review by somebody outside</li>
 <li>A speed test against other FHIR servers that anyone can repeat</li>
-</ol>
+</ul>
 </section>
 
-<section class="band">
+<section class="band left">
 <h2>Left out on purpose</h2>
 <p class="lead">OpenFMR is an engine that other software is built on. Leaving these out keeps it small, safe and right for every country.</p>
-<div class="can">
-<div><h3>Screens</h3><p>For clinics and for administrators, these are separate applications that use the engine. Ours will be open source too.</p></div>
-<div><h3>Users and passwords</h3><p>These stay in the login service that you choose. <a href="/guide/login/">How to connect it</a></p></div>
-<div><h3>Rules of one country</h3><p>They come from FHIR packages that you load, not from our code. <a href="/guide/packages/">How packages work</a></p></div>
-<div><h3>Medical advice, messages and payments</h3><p>Warnings about allergies, sending SMS and insurance claims belong in your application.</p></div>
-</div>
+<dl>
+<div><dt>Screens</dt><dd>For clinics and for administrators, these are separate applications that use the engine. Ours will be open source too.</dd></div>
+<div><dt>Users and passwords</dt><dd>These stay in the login service that you choose. <a href="/guide/login/">How to connect it</a></dd></div>
+<div><dt>Rules of one country</dt><dd>They come from FHIR packages that you load, not from our code. <a href="/guide/packages/">How packages work</a></dd></div>
+<div><dt>Medical advice, messages and payments</dt><dd>Warnings about allergies, sending SMS and insurance claims belong in your application.</dd></div>
+</dl>
 </section>
 </main>
 
