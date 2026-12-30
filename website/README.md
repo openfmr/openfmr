@@ -1,6 +1,6 @@
 # openfmr.org
 
-Static pages without JavaScript, and nothing loaded from other companies.
+Static pages, and nothing loaded from other companies. `site.js` adds movement and the buttons to copy commands. Every page must also work without it, and nothing may move for people who ask their computer for less motion.
 
 - `index.html` is the home page.
 - The pages under `/guide/` are made from [docs/guide](../docs/guide) and [api/samples.json](../api/samples.json), so each guide is written only once.
@@ -16,6 +16,6 @@ go run . /tmp/openfmr-site
 cd /tmp/openfmr-site && python3 -m http.server 8000
 ```
 
-This also checks every link. To publish what is on `main`: `website/publish.sh`. The host can keep showing old pages for a minute or so. After changing `style.css`, raise the number in `style.css?v=3` in `index.html` and `build/page.html`, so that browsers load the new one.
+This also checks every link. To publish what is on `main`: `website/publish.sh`. The host can keep showing old pages for a minute or so. After changing `style.css` or `site.js`, raise the number after `?v=` in `index.html` and `build/page.html`, so that browsers load the new one.
 
 Keep the claims true: when a feature is finished, update `index.html` and `docs/guide/scope.md`. The typeface is Figtree, under the licence in `fonts/OFL.txt`.
