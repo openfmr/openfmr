@@ -44,14 +44,21 @@ func TestAnswers(t *testing.T) {
 		}
 	})
 	mux.HandleFunc("GET /fhir/ValueSet/$validate-code", func(w http.ResponseWriter, r *http.Request) {
-		answer(w, fmt.Sprintf(`{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":%t}]}`, r.FormValue("code") == "in" && r.FormValue("system") == "http://known"))
+		answer(w, fmt.Sprintf(`{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":%t}]}`, r.FormValue("code") == "in" && r.FormValue("system") == "http://known" && r.FormValue("url") != "http://broken"))
+	})
+	mux.HandleFunc("GET /fhir/ValueSet/$expand", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("url") == "http://unlisted" {
+			w.WriteHeader(422)
+			return
+		}
+		fmt.Fprint(w, `{"resourceType":"ValueSet","expansion":{"contains":[{"system":"http://known","code":"group","abstract":true,"contains":[{"system":"http://known","code":"in"}]}]}}`)
 	})
 	mux.HandleFunc("GET /fhir/CodeSystem/$subsumes", func(w http.ResponseWriter, r *http.Request) {
 		answer(w, `{"resourceType":"Parameters","parameter":[{"name":"outcome","valueCode":"`+map[string]string{"parent": "subsumes", "child": "subsumed-by", "other": "not-subsumed"}[r.FormValue("codeA")]+`"}]}`)
 	})
 	has := func(w http.ResponseWriter, r *http.Request) {
 		switch url := r.FormValue("url"); url {
-		case "http://known", "http://set":
+		case "http://known", "http://set", "http://broken", "http://unlisted":
 			fmt.Fprintf(w, `{"resourceType":"Bundle","entry":[{"resource":{"url":%q,"content":"complete"}}]}`, url)
 		case "http://part":
 			fmt.Fprint(w, `{"resourceType":"Bundle","entry":[{"resource":{"url":"http://part","content":"fragment"}}]}`)
@@ -83,6 +90,9 @@ func TestAnswers(t *testing.T) {
 		{fhir.Question{System: "http://known", Code: "in", ValueSet: "http://set"}, fhir.Yes},
 		{fhir.Question{System: "http://known", Code: "out", ValueSet: "http://set"}, fhir.No},
 		{fhir.Question{System: "http://unknown", Code: "out", ValueSet: "http://set"}, fhir.Unknown},
+		// HAPI FHIR says no to all codes, also those in it, when it can't work out the value set.
+		{fhir.Question{System: "http://known", Code: "in", ValueSet: "http://broken"}, fhir.Unknown},
+		{fhir.Question{System: "http://known", Code: "out", ValueSet: "http://unlisted"}, fhir.Unknown},
 		{fhir.Question{System: "http://known", Code: "out", ValueSet: "http://other"}, fhir.Unknown},
 		{fhir.Question{System: "http://known", Code: "x", Parent: "parent"}, fhir.Yes},
 		{fhir.Question{System: "http://known", Code: "x", Parent: "child"}, fhir.No},
@@ -150,6 +160,42 @@ func TestFailures(t *testing.T) {
 				t.Errorf("log: %s", s)
 			}
 		})
+	}
+}
+
+// A server can say no to a right code while it loads the code system. That must not last.
+func TestNoIsForgotten(t *testing.T) {
+	if keep(fhir.No) > 10*time.Minute || keep(fhir.Yes) < time.Hour {
+		t.Errorf("no is kept for %s, yes for %s", keep(fhir.No), keep(fhir.Yes))
+	}
+}
+
+// One operation that fails doesn't stop the others.
+func TestOneOperationFails(t *testing.T) {
+	var asked atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "$subsumes") {
+			asked.Add(1)
+			w.WriteHeader(500)
+			return
+		}
+		fmt.Fprint(w, `{"resourceType":"Parameters","parameter":[{"name":"result","valueBoolean":true}]}`)
+	}))
+	defer srv.Close()
+	c, err := New(srv.URL, "", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 5 {
+		if a := ask(c, fhir.Question{System: "http://x", Code: fmt.Sprint(i), Parent: "p"}); a != fhir.Unknown {
+			t.Errorf("under a code: %v", a)
+		}
+		if a := ask(c, fhir.Question{System: "http://x", Code: fmt.Sprint(i)}); a != fhir.Yes {
+			t.Errorf("the code itself: %v", a)
+		}
+	}
+	if n := asked.Load(); n != 1 {
+		t.Errorf("asked %d times for what does not work", n)
 	}
 }
 

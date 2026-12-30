@@ -47,6 +47,8 @@ func TestTerminology(t *testing.T) {
 				return
 			}
 			fmt.Fprintf(res, parameter, n == 7)
+		case "/ValueSet/$expand":
+			fmt.Fprint(res, `{"resourceType":"ValueSet","expansion":{"contains":[{"system":"http://snomed.info/sct","code":"7"}]}}`)
 		case "/CodeSystem/$subsumes":
 			_, _ = fmt.Sscan(r.FormValue("codeB"), &n)
 			fmt.Fprintf(res, `{"resourceType":"Parameters","parameter":[{"name":"outcome","valueCode":"%s"}]}`, map[bool]string{true: "subsumes", false: "not-subsumed"}[n > 100 && n < 200])
