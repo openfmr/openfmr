@@ -1,6 +1,6 @@
 # 0002: The engine and the products
 
-- **Status:** Draft, for review
+- **Status:** Built
 - **Date:** 2026-12-29
 - **Scope:** What belongs in this repo, and how anything built on it may use it
 

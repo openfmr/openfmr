@@ -5,6 +5,7 @@ import (
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/search"
+	"github.com/openfmr/openfmr/internal/store"
 )
 
 // metadata says what the server can do. FHIR makes this public, so it must not
@@ -13,7 +14,7 @@ func (s *Server) metadata(r *request) *response {
 	if !wantsJSON(r) {
 		return problemResponse(errOnlyJSON)
 	}
-	set := s.ownSearch(r)
+	set, profiles := s.fromPackages(r)
 	interactions := []any{}
 	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "history-type", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
@@ -59,6 +60,9 @@ func (s *Server) metadata(r *request) *response {
 				"definition":    "http://hl7.org/fhir/OperationDefinition/Resource-validate",
 				"documentation": "Checks against the base FHIR R4 definitions and the profiles in the packages of the organisation. The parameter mode is not supported yet.",
 			}},
+		}
+		if len(profiles[typ]) > 0 {
+			resource["supportedProfile"] = profiles[typ]
 		}
 		if len(links[typ]) > 0 {
 			resource["searchInclude"] = links[typ]
@@ -110,20 +114,32 @@ func (s *Server) metadata(r *request) *response {
 	return &response{status: http.StatusOK, body: body}
 }
 
-// ownSearch returns the search parameters that the tenant has from packages, if the caller may know
-// them: they are only for those with a valid token. Everybody else gets the public answer.
-func (s *Server) ownSearch(r *request) *search.Set {
+// fromPackages returns the search parameters and, by type, the profiles that the tenant has from
+// packages, if the caller may know them: they are only for those with a valid token. Everybody else
+// gets the public answer.
+func (s *Server) fromPackages(r *request) (set *search.Set, profiles map[string][]any) {
 	header := r.Header.Get("Authorization")
 	if header == "" {
-		return nil
+		return nil, nil
 	}
 	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), header)
 	if err != nil {
+		return nil, nil
+	}
+	err = s.store.InTenant(r.Context(), p.Tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
+		set = tx.SearchSet()
+		list, err := tx.Profiles(r.Context())
+		if err != nil {
+			return err
+		}
+		profiles = map[string][]any{}
+		for _, one := range list {
+			profiles[one.Type] = append(profiles[one.Type], one.URL)
+		}
 		return nil
-	}
-	set, err := s.store.SearchSet(r.Context(), p.Tenant)
+	})
 	if err != nil {
-		s.log.Error("could not read the search parameters", "request", r.id, "error", err)
+		s.log.Error("could not read what the packages define", "request", r.id, "error", err)
 	}
-	return set
+	return set, profiles
 }

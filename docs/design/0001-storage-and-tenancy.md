@@ -1,6 +1,6 @@
 # 0001: Storage and tenancy
 
-- **Status:** Draft, for review
+- **Status:** Built
 - **Date:** 2026-12-24
 - **Scope:** How OpenFMR stores FHIR R4 resources in PostgreSQL, and how it keeps tenants apart
 

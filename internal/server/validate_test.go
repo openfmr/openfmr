@@ -147,6 +147,29 @@ func TestProfiles(t *testing.T) {
 	w.addPackage("aa", "example.national", definition(national, `{"path":"Patient.birthDate","min":1,"max":"1"},{"path":"Patient.gender","min":0,"max":"1","binding":{"strength":"required","valueSet":"http://example.org/list"}}`))
 	w.addPackage("bb", "example.other", definition(national, `{"path":"Patient.name","min":1,"max":"*"}`))
 
+	// Those with a token see which profiles there are, and only of their own tenant.
+	w.addPackage("bb", "example.more", `{"resourceType":"StructureDefinition","url":"http://example.org/only-bb","type":"Observation","derivation":"constraint"}`,
+		`{"resourceType":"StructureDefinition","url":"http://example.org/new-type","type":"Patient","derivation":"specialization"}`)
+	profiles := func(tenant string, headers ...string) string {
+		var list []string
+		body := w.want(w.do("GET", "/"+tenant+"/fhir/metadata", "", headers...), 200).json(t)
+		for _, one := range body["rest"].([]any)[0].(map[string]any)["resource"].([]any) {
+			one := one.(map[string]any)
+			if one["supportedProfile"] != nil {
+				list = append(list, fmt.Sprint(one["type"], one["supportedProfile"]))
+			}
+		}
+		return strings.Join(list, " ")
+	}
+	for tenant, want := range map[string]string{"aa": "Patient[" + national + "]", "bb": "Observation[http://example.org/only-bb] Patient[" + national + "]"} {
+		if got := profiles(tenant); got != want {
+			t.Errorf("profiles of %s in /metadata = %s, want %s", tenant, got, want)
+		}
+	}
+	if got := profiles("aa", "Authorization: Bearer x"); got != "" {
+		t.Errorf("/metadata shows the profiles of a tenant to anybody: %s", got)
+	}
+
 	const good = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]},"birthDate":"2000-01-01"}`
 	const bad = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]}}`
 	const unnamed = `{"resourceType":"Patient"}`

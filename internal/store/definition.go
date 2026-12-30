@@ -171,3 +171,19 @@ func compareVersions(a, b string) int {
 	}
 	return strings.Compare(draftA, draftB)
 }
+
+// Profile is a profile that records of a type can name.
+type Profile struct{ Type, URL string }
+
+// Profiles returns the profiles in the packages of the tenant, by type and address.
+// Definitions of new types, which some packages have, are left out.
+func (t *Tx) Profiles(ctx context.Context) ([]Profile, error) {
+	rows, err := t.tx.Query(ctx, `
+		SELECT DISTINCT d.describes, d.url FROM package_definition d JOIN tenant_package t USING (package_id)
+		WHERE t.tenant_id = $1 AND d.kind = 'StructureDefinition' AND d.content->>'derivation' IS DISTINCT FROM 'specialization'
+		ORDER BY 1, 2`, t.tenant)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[Profile])
+}
