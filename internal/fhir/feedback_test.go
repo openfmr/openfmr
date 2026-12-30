@@ -62,6 +62,7 @@ func TestReferenceFormat(t *testing.T) {
 	for s, want := range map[string]bool{
 		"Patient/123": true, "Patient/123/_history/2": true, "https://example.org/fhir/Patient/1": true, "http://example.org/other?x=1": true,
 		"urn:uuid:8c42de09-10d9-4dff-8042-708a3899ae10": true, "urn:oid:1.2.3": true, "Patient?identifier=http://x|1": true, "#": true, "#a": true,
+		"urn:uuid:8C42DE09-10D9-4DFF-8042-708A3899AE10": true, "urn:uuid:not-a-uuid": false, "URN:UUID:x": false, "urn:uuid:": false, "urn:oid:1.02": false, "urn:oid:x": false, "urn:isbn:1": true,
 		"patient 123": false, "123": false, "Patient": false, "Patient/": false, "patient/123": false, "Nothing/1": false, "Patient/a b": false,
 		"Patient/1/2": false, "/Patient/1": false, "Patient?": false, "Patient/1/_history/": false, "http://example.org/a b": false, "#a b": false, "Patient/" + strings.Repeat("1", 65): false,
 	} {

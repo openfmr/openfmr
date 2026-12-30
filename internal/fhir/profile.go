@@ -368,15 +368,40 @@ func (c *checker) add(level Level, code Code, path, message string) {
 	c.report(Finding{level, Issue{Code: code, Path: path, Message: message}})
 }
 
+var modifier = regexp.MustCompile(`\.modifierExtension\[[0-9]+\]$`)
+
+// InModifier reports whether the problem is about a modifierExtension. It can change the meaning of what
+// it is in, such as "this did not happen", so a program must not ignore one that it doesn't know.
+func (i Issue) InModifier() bool { return modifier.MatchString(i.Path) }
+
+// HasModifiers reports whether there is a modifierExtension in a resource.
+func HasModifiers(v any) bool {
+	switch v := v.(type) {
+	case Object:
+		for name, item := range v {
+			if name == "modifierExtension" || HasModifiers(item) {
+				return true
+			}
+		}
+	case []any:
+		return slices.ContainsFunc(v, HasModifiers)
+	}
+	return false
+}
+
 func (c *checker) report(f Finding) {
 	if f.Code == UnknownExt && slices.ContainsFunc(*c.findings, func(g Finding) bool { return g.Code == f.Code && g.Path == f.Path }) {
 		return // a profile can name it with a version, and the resource without
 	}
 	if f.Level == Unchecked {
-		if c.seen[f.Message] {
+		key := f.Message
+		if f.InModifier() {
+			key = f.Path + " " + key // each one matters
+		}
+		if c.seen[key] {
 			return
 		}
-		c.seen[f.Message] = true
+		c.seen[key] = true
 	}
 	// An extension can be reached both through a profile and by itself.
 	if len(*c.findings) < maxFindings && !slices.Contains(*c.findings, f) {
@@ -415,7 +440,7 @@ func (c *checker) everywhere(p place) {
 	}
 	o, isObject := p.Value.(Object)
 	switch url, _ := o["url"].(string); {
-	case p.Type == "Extension" && strings.Contains(url, ":") && c.mayLookUp(p, url):
+	case p.Type == "Extension" && (strings.Contains(url, ":") || modifier.MatchString(p.path)) && c.mayLookUp(p, url):
 		c.profile(p, url)
 	case p.Type == "Coding":
 		c.known(p, o)

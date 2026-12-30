@@ -281,6 +281,11 @@ func isReference(s string) bool {
 	if strings.HasPrefix(s, "#") {
 		return !strings.ContainsFunc(s, unicode.IsSpace)
 	}
+	for _, kind := range []string{"uuid", "oid"} {
+		if lower := strings.ToLower(s); strings.HasPrefix(lower, "urn:"+kind+":") {
+			return urns[kind].MatchString(lower)
+		}
+	}
 	if fullAddress.MatchString(s) {
 		return true
 	}
@@ -290,6 +295,12 @@ func isReference(s string) bool {
 	}
 	id, version, versioned := strings.Cut(rest, "/_history/")
 	return IsResource(typ) && ValidID(id) && (!versioned || ValidID(version))
+}
+
+// urns are the kinds of address that say nothing about where something is.
+var urns = map[string]*regexp.Regexp{
+	"uuid": regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`),
+	"oid":  regexp.MustCompile(`^urn:oid:[0-2](\.(0|[1-9][0-9]*))+$`),
 }
 
 var fullAddress = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:\S+$`)
@@ -366,8 +377,8 @@ var primitives = map[string]func(any) string{
 	"uri":          text(regexp.MustCompile(`^\S+$`), "must be a URI without spaces"),
 	"url":          text(regexp.MustCompile(`^\S+$`), "must be a URL without spaces"),
 	"canonical":    text(regexp.MustCompile(`^\S+$`), "must be a URL without spaces"),
-	"oid":          text(regexp.MustCompile(`^urn:oid:[0-2](\.(0|[1-9][0-9]*))+$`), "must be an OID starting with urn:oid:"),
-	"uuid":         text(regexp.MustCompile(`^urn:uuid:[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`), "must be a UUID starting with urn:uuid:"),
+	"oid":          text(urns["oid"], "must be an OID starting with urn:oid:"),
+	"uuid":         text(urns["uuid"], "must be a UUID starting with urn:uuid:"),
 	"code":         text(regexp.MustCompile(`^\S+( \S+)*$`), "must be a code without extra spaces"),
 	"id":           text(idPattern, "must have 1 to 64 letters, digits, hyphens or dots"),
 	"date":         moment("must be a date: YYYY, YYYY-MM or YYYY-MM-DD", "2006", "2006-01", time.DateOnly),

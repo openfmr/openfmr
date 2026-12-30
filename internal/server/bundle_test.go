@@ -258,3 +258,12 @@ func TestTransactionsAtOnce(t *testing.T) {
 		t.Errorf("%d versions, want 40", n)
 	}
 }
+
+// TestTemporaryAddress uses addresses that are not real UUIDs, as some programs do. They are gone before
+// the references are checked, so only one that is left is a mistake.
+func TestTemporaryAddress(t *testing.T) {
+	w := start(t)
+	visit := `{"resourceType":"Encounter","status":"finished","class":{"code":"AMB"},"subject":{"reference":"urn:uuid:patient-1"}}`
+	w.want(w.bundle("transaction", entry("urn:uuid:patient-1", "POST", "Patient", `{"resourceType":"Patient"}`), entry("", "POST", "Encounter", visit)), 200)
+	w.want(w.do("POST", "/aa/fhir/Encounter", visit), 422)
+}
