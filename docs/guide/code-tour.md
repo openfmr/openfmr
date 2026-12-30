@@ -12,7 +12,7 @@ For developers who are new to Go. Read the code alongside it, starting with one 
 | `internal/notify` | Sends [notifications](notify.md) from the queue in the database |
 | `internal/terminology` | Asks a [terminology server](terminology.md) about codes |
 | `internal/auth` | Checks tokens and what they allow |
-| `internal/fhir` | Reads FHIR JSON and checks it against the official definitions |
+| `internal/fhir` | Reads and writes FHIR JSON and XML, and checks records against the official definitions |
 | `internal/packages` | Reads [FHIR packages](packages.md), the files with national profiles and code lists |
 | `internal/search` | Knows the search parameters: reads their values from a record, and understands a search request |
 | `internal/store` | Reads and writes tenant data. The only package that does |

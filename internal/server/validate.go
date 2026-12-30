@@ -1,10 +1,12 @@
 package server
 
 import (
+	"cmp"
 	"fmt"
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/store"
@@ -19,6 +21,12 @@ type validation struct {
 	resource fhir.Object
 	profiles []string // that the caller named
 	problems []fhir.Issue
+	sound    fhir.Object // the resource without what is wrong in it, for the profiles; nil if that can't be
+
+	body           []byte
+	isXML          bool
+	from           string // where the resource is in the body
+	strangeIsWrong bool   // an extension that no package defines is an error
 }
 
 // readValidate reads the resource and checks it against FHIR itself, before a transaction starts.
@@ -38,63 +46,122 @@ func readValidate(r *request) error {
 			}
 		}
 	}
-	if v.resource, err = readObject(r); err != nil {
+	if v.body, err = readBody(r); err != nil {
 		return err
 	}
+	v.isXML = r.isXML()
+	resource, unread, err := r.parse(v.body)
+	if err != nil {
+		return err
+	}
+	v.resource = resource
+	v.from = r.action.typ
 	if v.resource["resourceType"] == "Parameters" {
 		if err := v.parameters(r.action.typ, v.resource); err != nil {
 			return err
 		}
 	}
 	_, v.problems = check(r, v.resource)
+	for i := range unread { // what is wrong with the XML itself
+		rest, inside := strings.CutPrefix(unread[i].Path, v.from)
+		if !inside {
+			return &problem{http.StatusBadRequest, "structure", "the parameters are not valid", unread}
+		}
+		unread[i].Path = r.action.typ + rest
+	}
+	v.problems = append(unread, slices.DeleteFunc(v.problems, func(p fhir.Issue) bool {
+		return slices.ContainsFunc(unread, func(u fhir.Issue) bool { return u.Path == p.Path })
+	})...)
+	v.sound, _ = fhir.Sound(v.resource, v.problems)
 	return nil
 }
 
 func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 	v := &r.validation
-	list, broken := []any{}, false
+	list, broken := []reported{}, false
 	for _, p := range v.problems {
 		severity, code := "error", "invalid"
 		if p.Local { // the resource is valid, but saving it here would fail
 			severity, code = "warning", "business-rule"
 		}
 		broken = broken || !p.Local
-		list = append(list, finding(severity, code, p.Path+" "+p.Message, p.Path))
+		list = append(list, reported{severity, code, p})
 	}
+	unfinished := false
 	note := "checked against the base FHIR R4 (4.0.1) definitions"
 	switch profiles := append(fhir.Claims(v.resource), v.profiles...); {
-	case len(profiles) == 0 && (r.terms == nil || broken):
+	case len(profiles) == 0 && (r.terms == nil && !v.strangeIsWrong || v.sound == nil):
 		note += "; the resource names no profile, so none was checked"
-	case broken: // a profile builds on FHIR, so its answers would mislead
-		list = append(list, finding("warning", "incomplete", "profiles are checked after these problems are corrected"))
+	case v.sound == nil: // a profile builds on FHIR, so its answers would mislead
+		unfinished = true
 	default:
 		found, err := s.profiles(r, tx, v)
 		if err != nil {
 			return nil, err
 		}
 		list = append(list, found...)
+		slices.SortStableFunc(list, func(a, b reported) int { return cmp.Compare(a.severity, b.severity) }) // error, warning
 		if len(profiles) > 0 {
 			note += " and the profiles that are named"
 		} else {
 			note += "; the resource names no profile, so none was checked"
 		}
 	}
-	if len(list) >= fhir.MaxIssues {
-		list = append(list[:fhir.MaxIssues], finding("warning", "incomplete",
+	tooMany := len(list) >= fhir.MaxIssues
+	if tooMany {
+		list = list[:fhir.MaxIssues]
+	}
+	issues := v.issues(list)
+	if unfinished {
+		issues = append(issues, finding("warning", "incomplete", "profiles are checked after these problems are corrected"))
+	}
+	if tooMany {
+		issues = append(issues, finding("warning", "incomplete",
 			fmt.Sprintf("only the first %d problems are listed; correct them and check again", fhir.MaxIssues)))
 	}
-	if r.terms != nil && !broken {
+	if r.terms != nil && v.sound != nil {
 		note += "; the terminology server was asked about codes that are not in FHIR or in the packages in use"
 	} else {
 		note += "; codes from lists that are not in FHIR or in the packages in use, such as SNOMED CT, LOINC and ICD, were not checked"
 	}
-	list = append(list, finding("information", "informational", note))
-	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": list})
+	issues = append(issues, finding("information", "informational", note))
+	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": issues})
 	return &response{status: http.StatusOK, body: body}, err
 }
 
+// reported is a problem and how the answer calls it.
+type reported struct {
+	severity, code string // from FHIR's lists
+	fhir.Issue
+}
+
+// issues writes problems for the answer, with where they are in the text that was sent.
+func (v *validation) issues(list []reported) []any {
+	var paths []string
+	for _, p := range list {
+		paths = append(paths, p.Path)
+	}
+	var places map[string]fhir.Position
+	if len(paths) > 0 {
+		places = fhir.Positions(v.body, v.isXML, v.from, paths)
+	}
+	issues := []any{}
+	for _, p := range list {
+		one := finding(p.severity, p.code, p.Path+" "+p.Message, p.Path)
+		describe(one, p.Issue)
+		if at, ok := places[p.Path]; ok {
+			one["extension"] = []any{
+				fhir.Object{"url": fhir.CoreProfiles + "operationoutcome-issue-line", "valueInteger": at.Line},
+				fhir.Object{"url": fhir.CoreProfiles + "operationoutcome-issue-col", "valueInteger": at.Column},
+			}
+		}
+		issues = append(issues, one)
+	}
+	return issues
+}
+
 // profiles checks the resource against profiles from the tenant's packages.
-func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []any, err error) {
+func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []reported, err error) {
 	library, err := tx.Library(r.Context())
 	if err != nil {
 		return nil, err
@@ -107,16 +174,18 @@ func (s *Server) profiles(r *request, tx *store.Tx, v *validation) (list []any, 
 			return nil, badRequest("not-supported", "this profile is not in the packages that this organisation uses")
 		}
 	}
-	found, err := fhir.CheckProfiles(v.resource, v.profiles, library, r.terms)
-	for _, f := range found {
+	found, err := fhir.CheckProfiles(v.sound, v.profiles, library, r.terms)
+	for _, f := range fhir.Unrelated(found, v.problems) {
 		severity, code := "error", "invalid"
 		switch f.Level {
 		case fhir.Advice:
 			severity = "warning"
 		case fhir.Unchecked:
-			severity, code = "warning", "not-supported"
+			if severity, code = "warning", "not-supported"; f.Code == fhir.UnknownExt && v.strangeIsWrong {
+				severity, code = "error", "extension"
+			}
 		}
-		list = append(list, finding(severity, code, f.Path+" "+f.Message, f.Path))
+		list = append(list, reported{severity, code, f.Issue})
 	}
 	return list, err
 }
@@ -181,10 +250,10 @@ func (s *Server) askAboutCodes(r *request, parts ...*request) error {
 			for _, p := range check {
 				o, profiles := p.document.Object, []string(nil)
 				if p.validation.resource != nil {
-					if slices.ContainsFunc(p.validation.problems, func(i fhir.Issue) bool { return !i.Local }) {
-						continue // CheckProfiles needs a valid resource
+					if p.validation.sound == nil {
+						continue // CheckProfiles needs a resource without problems
 					}
-					o, profiles = p.validation.resource, p.validation.profiles
+					o, profiles = p.validation.sound, p.validation.profiles
 				}
 				if _, err := fhir.CheckProfiles(o, profiles, library, round); err != nil {
 					return err
@@ -207,7 +276,7 @@ func (v *validation) parameters(typ string, o fhir.Object) error {
 	var found fhir.Object
 	oneResource := badRequest("invalid", "Parameters must hold one resource, in the parameter named resource")
 	list, _ := o["parameter"].([]any)
-	for _, p := range list {
+	for i, p := range list {
 		p, _ := p.(fhir.Object)
 		name, _ := p["name"].(string)
 		if name == "resource" {
@@ -215,7 +284,7 @@ func (v *validation) parameters(typ string, o fhir.Object) error {
 			if !ok || found != nil {
 				return oneResource
 			}
-			found = resource
+			found, v.from = resource, fmt.Sprintf("Parameters.parameter[%d].resource", i)
 			continue
 		}
 		value := ""
@@ -245,10 +314,16 @@ func (v *validation) option(typ, name, value string) error {
 			return badRequest("too-costly", "name at most 10 profiles")
 		}
 		return nil
+	case "unknown-extensions":
+		if value != "error" && value != "warning" {
+			return badRequest("invalid", "unknown-extensions must be error or warning")
+		}
+		v.strangeIsWrong = value == "error"
+		return nil
 	case "mode":
 		return badRequest("not-supported", "mode is not supported yet; leave it out for a general check")
 	}
-	return badRequest("not-supported", "$validate only supports the parameters resource and profile")
+	return badRequest("not-supported", "$validate only supports the parameters resource, profile and unknown-extensions")
 }
 
 func finding(severity, code, text string, paths ...string) fhir.Object {

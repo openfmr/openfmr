@@ -237,6 +237,18 @@ func auditEntry(r *request, outcome string, res *response) store.AuditEntry {
 
 func (s *Server) write(w http.ResponseWriter, r *request, res *response) {
 	h := w.Header()
+	// Everything is JSON until here, so that no check or audit depends on the format.
+	if xml, _ := r.wants(); xml && res.body != nil && res.headers["Content-Type"] == "" {
+		if body, err := asXML(res.body); err == nil {
+			res.body = body
+			h.Set("Content-Type", "application/fhir+xml; charset=utf-8")
+		} else {
+			if !errors.Is(err, fhir.ErrNotXML) {
+				s.log.Error("could not write XML", "request", r.id, "error", err)
+			}
+			res = problemResponse(errNotXML)
+		}
+	}
 	for k, v := range res.headers {
 		h.Set(k, v)
 	}
@@ -345,6 +357,21 @@ func (s *Server) explain(r *request, err error) *problem {
 	return errInternal
 }
 
+// problemCodes is the system of the codes in [fhir.Code].
+const problemCodes = "https://openfmr.org/problem-codes"
+
+// describe adds what a program can use to tell problems apart. The text for people can change.
+func describe(issue fhir.Object, i fhir.Issue) {
+	if i.Code == "" {
+		return
+	}
+	details := fhir.Object{"coding": []any{fhir.Object{"system": problemCodes, "code": string(i.Code)}}}
+	if i.Rule != "" {
+		details["text"] = i.Rule
+	}
+	issue["details"] = details
+}
+
 func problemResponse(p *problem) *response {
 	issue := func(text, path string) fhir.Object {
 		o := fhir.Object{"severity": "error", "code": p.code, "diagnostics": text}
@@ -355,7 +382,9 @@ func problemResponse(p *problem) *response {
 	}
 	issues := []any{}
 	for _, i := range p.issues {
-		issues = append(issues, issue(i.Path+" "+i.Message, i.Path))
+		one := issue(i.Path+" "+i.Message, i.Path)
+		describe(one, i)
+		issues = append(issues, one)
 	}
 	if len(issues) == 0 {
 		issues = append(issues, issue(p.message, ""))

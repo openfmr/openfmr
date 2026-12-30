@@ -24,6 +24,7 @@ type definition struct {
 	name     string
 	base     string // such as DomainResource
 	elements map[string]*element
+	order    []string            // the names of the elements as XML orders them
 	choices  map[string][]string // for an element such as value[x]: "value" and its names in JSON
 	required []string            // choices of which one must be present
 	rules    []*rule
@@ -174,6 +175,7 @@ func loadDefinitions(text string) error {
 					d.choices[choice] = append(d.choices[choice], name)
 				}
 				d.elements[name] = e
+				d.order = append(d.order, name)
 			}
 		}
 	}
@@ -208,6 +210,13 @@ func inherit(name string, done map[string]bool) error {
 		return err
 	}
 	base := definitions[d.base]
+	own := d.order
+	d.order = slices.Clone(base.order)
+	for _, name := range own {
+		if base.elements[name] == nil {
+			d.order = append(d.order, name)
+		}
+	}
 	for name, e := range base.elements {
 		if d.elements[name] == nil {
 			d.elements[name] = e

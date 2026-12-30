@@ -9,13 +9,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // Issue is one problem in a resource. It says where, but never repeats the value.
 type Issue struct {
+	Code    Code   // the kind of problem
 	Path    string // such as Patient.name[0].family
 	Message string
-	Local   bool // FHIR allows it, but this server does not save it
+	Rule    string // the name of the broken rule, such as pat-1
+	Local   bool   // FHIR allows it, but this server does not save it
 }
 
 // MaxIssues is how many problems [Validate] returns at most.
@@ -26,7 +29,7 @@ const MaxIssues = 20
 // that FHIR calls invariants. It does not check profiles or other code systems.
 func Validate(resourceType string, o Object) []Issue {
 	if o["resourceType"] != resourceType || !IsResource(resourceType) {
-		return []Issue{{Path: "resourceType", Message: "must be " + resourceType}}
+		return []Issue{{Code: WrongType, Path: "resourceType", Message: "must be " + resourceType}}
 	}
 	steps := maxSteps
 	v := &validator{steps: &steps}
@@ -50,9 +53,9 @@ type validator struct {
 	internal map[string]bool // references inside the resource, such as "#org"
 }
 
-func (v *validator) add(path, message string) {
+func (v *validator) add(code Code, path, message string) {
 	if len(v.issues) <= MaxIssues {
-		v.issues = append(v.issues, Issue{Path: path, Message: message})
+		v.issues = append(v.issues, Issue{Code: code, Path: path, Message: message})
 	}
 }
 
@@ -67,9 +70,9 @@ func (v *validator) resource(path, typ string, o Object) {
 		c, _ := c.(Object)
 		at := fmt.Sprintf("%s.contained[%d]", path, i)
 		if id, ok := c["id"].(string); !ok {
-			v.add(at+".id", "is required, so that the resource around it can refer to it")
+			v.add(Required, at+".id", "is required, so that the resource around it can refer to it")
 		} else if !v.internal["#"+id] && !refersToOuter(c) {
-			v.add(at, "nothing refers to this contained resource")
+			v.add(UnusedContained, at, "nothing refers to this contained resource")
 		}
 	}
 	v.scope, v.current, v.internal = outer.scope, outer.current, outer.internal
@@ -103,23 +106,24 @@ func (v *validator) object(path, typ string, o Object) {
 		}
 	}
 	if len(o) == 0 {
-		v.add(path, "must not be empty")
+		v.add(Empty, path, "must not be empty")
 		return
 	}
 	slices.Sort(names) // so that errors come in the same order every time
 
 	for _, name := range names {
 		at := path + "." + name
-		// "_birthDate" holds the id and extensions of the simple value "birthDate".
+		// "_birthDate" holds the id and extensions of the simple value "birthDate". What XML writes as
+		// an attribute has none.
 		if base, ok := strings.CutPrefix(name, "_"); ok {
-			if e := d.elements[base]; e != nil && primitives[e.typ] != nil {
+			if e := d.elements[base]; e != nil && primitives[e.typ] != nil && !isAttribute(typ, base) {
 				v.siblings(at, e, o[name], o[base])
 				continue
 			}
 		}
 		e := d.elements[name]
 		if e == nil {
-			v.add(printable(at), "is not an element of "+typ)
+			v.add(UnknownElement, printable(at), "is not an element of "+typ)
 			continue
 		}
 		if !e.repeats {
@@ -128,7 +132,7 @@ func (v *validator) object(path, typ string, o Object) {
 		}
 		list, ok := o[name].([]any)
 		if !ok || len(list) == 0 {
-			v.add(at, "must be a list with at least one item")
+			v.add(WrongType, at, "must be a list with at least one item")
 			continue
 		}
 		for i, item := range list {
@@ -155,14 +159,14 @@ func (v *validator) object(path, typ string, o Object) {
 			}
 		}
 		if used > 1 {
-			v.add(path+"."+choice+"[x]", "only one type is allowed")
+			v.add(TooMany, path+"."+choice+"[x]", "only one type is allowed")
 		} else if used == 0 && slices.Contains(d.required, choice) {
 			missing = append(missing, choice+"[x]")
 		}
 	}
 	slices.Sort(missing)
 	for _, name := range missing {
-		v.add(path+"."+name, "is required")
+		v.add(Required, path+"."+name, "is required")
 	}
 	if len(v.issues) == before { // otherwise the rules would only repeat the problem
 		v.rules(path, d.rules, Item{Type: typ, Value: o})
@@ -177,12 +181,13 @@ func (v *validator) rules(path string, rules []*rule, focus Item) {
 		}
 		found, err := r.expression.run(c, focus)
 		if err != nil {
-			v.add(path, err.Error())
+			v.add(TooComplex, path, err.Error())
 			return
 		}
 		// When a rule can't be decided, such as comparing 2026 with 2026-03, the resource is not refused.
 		if yes, known := truth(found); known && !yes {
-			v.add(path, r.human+" ("+r.key+")")
+			v.add(Rule, path, r.human+" ("+r.key+")")
+			v.issues[len(v.issues)-1].Rule = r.key
 		}
 	}
 }
@@ -193,17 +198,17 @@ func (v *validator) value(path string, e *element, value any) {
 		message := check(value)
 		if message == unsafeStyle {
 			if len(v.local) <= MaxIssues {
-				v.local = append(v.local, Issue{Path: path, Message: message, Local: true})
+				v.local = append(v.local, Issue{Code: NotSaved, Path: path, Message: message, Local: true})
 			}
 			message = ""
 		}
 		if message != "" {
-			v.add(path, message)
+			v.add(WrongValue, path, message)
 			return
 		}
 		if s, ok := value.(string); ok {
 			if e.values != nil && !e.values.any[s] {
-				v.add(path, e.values.message())
+				v.add(NotInValueSet, path, e.values.message())
 			}
 			if strings.HasPrefix(s, "#") && isA(e.typ, "uri") {
 				v.internal[s] = true
@@ -216,14 +221,14 @@ func (v *validator) value(path string, e *element, value any) {
 	}
 	o, ok := value.(Object)
 	if !ok {
-		v.add(path, "must be an object")
+		v.add(WrongType, path, "must be an object")
 		return
 	}
 	if e.typ == "Resource" {
 		typ, _ := o["resourceType"].(string)
 		switch {
 		case !IsResource(typ):
-			v.add(path+".resourceType", "must be a FHIR resource type")
+			v.add(WrongType, path+".resourceType", "must be a FHIR resource type")
 		case strings.HasSuffix(strings.TrimRight(path, "[]0123456789"), ".contained"):
 			outer := v.current
 			v.current = Item{Type: typ, Value: o}
@@ -242,7 +247,7 @@ func (v *validator) value(path string, e *element, value any) {
 		v.reference(path, e, o)
 	}
 	if e.values != nil && !e.values.hasConcept(e.typ, o) {
-		v.add(path, e.values.message())
+		v.add(NotInValueSet, path, e.values.message())
 	}
 	v.rules(path, e.rules, Item{Type: e.typ, Value: o})
 }
@@ -254,17 +259,40 @@ func (v *validator) reference(path string, e *element, o Object) {
 		v.internal[s] = true
 		c := v.scope.contained[id]
 		if c == nil {
-			v.add(path, "there is no contained resource with this id")
+			v.add(NoContained, path, "there is no contained resource with this id")
 			return
 		}
 		if typ, _ = c["resourceType"].(string); !IsResource(typ) {
 			return // reported where the contained resource is
 		}
 	}
+	if s != "" && !isReference(s) {
+		v.add(WrongReference, path+".reference", "must be a reference such as Patient/1, #id, or a full address")
+		return
+	}
 	if typ != "" && len(e.targets) > 0 && !slices.ContainsFunc(e.targets, func(t string) bool { return isA(typ, t) }) {
-		v.add(path, "must refer to: "+strings.Join(e.targets, ", "))
+		v.add(WrongTarget, path, "must refer to: "+strings.Join(e.targets, ", "))
 	}
 }
+
+// isReference reports whether s is a full address, the id of a contained resource, or a type and an id,
+// which can name a version. A search instead of an id is for transactions.
+func isReference(s string) bool {
+	if strings.HasPrefix(s, "#") {
+		return !strings.ContainsFunc(s, unicode.IsSpace)
+	}
+	if fullAddress.MatchString(s) {
+		return true
+	}
+	typ, rest, _ := strings.Cut(s, "/")
+	if name, query, ok := strings.Cut(s, "?"); ok && !strings.Contains(name, "/") {
+		return IsResource(name) && query != "" && !strings.ContainsFunc(query, unicode.IsSpace)
+	}
+	id, version, versioned := strings.Cut(rest, "/_history/")
+	return IsResource(typ) && ValidID(id) && (!versioned || ValidID(version))
+}
+
+var fullAddress = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*:\S+$`)
 
 // hasConcept reports whether a Coding, CodeableConcept or similar has a code from the set.
 func (s *valueSet) hasConcept(typ string, o Object) bool {
@@ -296,14 +324,14 @@ func (v *validator) siblings(path string, e *element, value, base any) {
 	list, ok := value.([]any)
 	values, _ := base.([]any)
 	if !ok || base != nil && len(list) != len(values) {
-		v.add(path, "must be a list as long as the list of values")
+		v.add(WrongType, path, "must be a list as long as the list of values")
 		return
 	}
 	for i, item := range list {
 		if item != nil {
 			v.value(fmt.Sprintf("%s[%d]", path, i), &element{typ: "Element"}, item)
 		} else if base == nil {
-			v.add(fmt.Sprintf("%s[%d]", path, i), "must not be null")
+			v.add(Empty, fmt.Sprintf("%s[%d]", path, i), "must not be null")
 		}
 	}
 }

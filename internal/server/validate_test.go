@@ -170,6 +170,55 @@ func TestProfiles(t *testing.T) {
 		t.Errorf("/metadata shows the profiles of a tenant to anybody: %s", got)
 	}
 
+	// A tenant can say which definition of a server it follows. Nobody else sees or gets that claim.
+	follows := func(tenant string, headers ...string) string {
+		return fmt.Sprint(w.want(w.do("GET", "/"+tenant+"/fhir/metadata", "", headers...), 200).json(t)["instantiates"])
+	}
+	const definitionOfServer = "http://example.org/CapabilityStatement/server"
+	if got := follows("aa"); got != "<nil>" {
+		t.Errorf("a tenant claims %s because of its package", got)
+	}
+	if err := store.ChangeTenant(t.Context(), w.admin, "aa", store.TenantChange{Follows: &[]string{definitionOfServer}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, b, public := follows("aa"), follows("bb"), follows("aa", "Authorization: Bearer x"); a != "["+definitionOfServer+"]" || b != "<nil>" || public != "<nil>" {
+		t.Errorf("instantiates = %s, of another tenant %s, without a token %s", a, b, public)
+	}
+	// It can show all this to everybody. That changes nothing for others, and ends when it is suspended.
+	token := w.token
+	w.token = ""
+	anybody := func(tenant string) string {
+		return strings.ReplaceAll(string(w.want(w.do("GET", "/"+tenant+"/fhir/metadata", ""), 200).body), "/"+tenant+"/", "/x/")
+	}
+	set := func(tenant string, c store.TenantChange) {
+		if err := store.ChangeTenant(t.Context(), w.admin, tenant, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unknown := anybody("nobody")
+	if anybody("aa") != unknown || strings.Contains(unknown, "national-patient") {
+		t.Error("/metadata tells anybody whether a tenant exists")
+	}
+	set("aa", store.TenantChange{PublicMetadata: new(true)})
+	for _, headers := range [][]string{nil, {"Authorization: Bearer x"}} {
+		if got := follows("aa", headers...) + profiles("aa", headers...); got != "["+definitionOfServer+"]Patient["+national+"]" {
+			t.Errorf("a public /metadata shows %s", got)
+		}
+	}
+	w.want(w.do("GET", "/aa/fhir/Patient", ""), 401)
+	if anybody("bb") != unknown {
+		t.Error("another tenant is public too")
+	}
+	set("aa", store.TenantChange{Suspended: new(true)})
+	if anybody("aa") != unknown {
+		t.Error("/metadata of a suspended tenant shows that it exists")
+	}
+	set("aa", store.TenantChange{Suspended: new(false), PublicMetadata: new(false)})
+	if anybody("aa") != unknown {
+		t.Error("/metadata is still public")
+	}
+	w.token = token
+
 	const good = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]},"birthDate":"2000-01-01"}`
 	const bad = `{"resourceType":"Patient","meta":{"profile":["` + national + `"]}}`
 	const unnamed = `{"resourceType":"Patient"}`
@@ -193,7 +242,7 @@ func TestProfiles(t *testing.T) {
 		validate("aa", "?profile="+national+"%7C1.0", unnamed, "error invalid [Patient.birthDate]")
 		validate("aa", "", unnamed, "")
 		validate("aa", "", strings.Replace(good, "}", `},"gender":"male"`, 1), "warning not-supported [Patient.gender]")
-		validate("aa", "", strings.Replace(bad, "}", `},"gender":"x"`, 1), "error invalid [Patient.gender]\nwarning incomplete <nil>")
+		validate("aa", "", strings.Replace(bad, "}", `},"gender":"x"`, 1), "error invalid [Patient.gender]\nerror invalid [Patient.birthDate]")
 		// The same address means something else for another tenant.
 		validate("bb", "", good, "error invalid [Patient.name]")
 	}
@@ -228,5 +277,93 @@ func TestProfiles(t *testing.T) {
 	w.want(w.do("POST", "/aa/fhir/Patient/$validate?profile="+national, unnamed), 400)
 	if n := w.count(`SELECT count(*) FROM audit_event WHERE action = 'package-check'`); n != 1 {
 		t.Errorf("the audit has %d changes of the setting, want 1", n)
+	}
+}
+
+// TestValidateForPrograms is about what a program needs that uses $validate as its validator.
+func TestValidateForPrograms(t *testing.T) {
+	w := start(t)
+	const base = "http://example.org/fhir/"
+	w.addPackage("aa", "example.places",
+		`{"resourceType":"StructureDefinition","url":"`+base+`patient","type":"Patient","derivation":"constraint","snapshot":{"element":[
+			{"path":"Patient","constraint":[{"key":"own-1","severity":"error","human":"No nickname","expression":"name.where(use='nickname').empty()"}]},
+			{"path":"Patient.extension","slicing":{"discriminator":[{"type":"value","path":"url"}],"rules":"open"},"min":0,"max":"*"},
+			{"id":"Patient.extension:far","path":"Patient.extension","sliceName":"far","min":0,"max":"1","type":[{"code":"Extension","profile":["http://example.org/nobody|1.0"]}]},
+			{"path":"Patient.name","min":1,"max":"*"},
+			{"path":"Patient.gender","min":0,"max":"1","binding":{"strength":"required","valueSet":"http://hl7.org/fhir/ValueSet/administrative-gender"}},
+			{"path":"Patient.maritalStatus","min":0,"max":"1","binding":{"strength":"required","valueSet":"`+base+`provinces"}}]}}`,
+		`{"resourceType":"ValueSet","url":"`+base+`provinces","compose":{"include":[{"system":"`+base+`places","filter":[{"property":"level","op":"=","value":"province"}]}]}}`,
+		`{"resourceType":"CodeSystem","url":"`+base+`places","content":"complete","property":[{"code":"level","type":"code"}],"concept":[
+			{"code":"3","property":[{"code":"level","valueCode":"province"}]},{"code":"306","property":[{"code":"level","valueCode":"district"}]}]}`)
+
+	// check returns the issues other than notes, as severity, code, problem code, rule, path, line and column.
+	check := func(typ, query, body string) string {
+		t.Helper()
+		var got []string
+		r := w.want(w.do("POST", "/aa/fhir/"+typ+"/$validate"+query, body), 200)
+		for _, i := range r.json(t)["issue"].([]any) {
+			i := i.(map[string]any)
+			if i["severity"] == "information" {
+				continue
+			}
+			s := fmt.Sprint(i["severity"], " ", i["code"])
+			if d, ok := i["details"].(map[string]any); ok {
+				c := d["coding"].([]any)[0].(map[string]any)
+				if c["system"] != "https://openfmr.org/problem-codes" {
+					t.Errorf("system = %v", c["system"])
+				}
+				s += fmt.Sprint(" ", c["code"])
+				if d["text"] != nil {
+					s += fmt.Sprint(" ", d["text"])
+				}
+			}
+			if i["expression"] != nil {
+				s += fmt.Sprint(" ", i["expression"].([]any)[0])
+			}
+			if list, ok := i["extension"].([]any); ok {
+				for _, e := range list {
+					s += fmt.Sprint(" ", e.(map[string]any)["valueInteger"])
+				}
+			}
+			got = append(got, s)
+		}
+		return strings.Join(got, "\n")
+	}
+	place := func(code string) string {
+		return `{"resourceType":"Patient","name":[{"text":"A"}],"maritalStatus":{"coding":[{"system":"` + base + `places","code":"` + code + `"}]}}`
+	}
+	const profile = "?profile=" + base + "patient"
+	strange := "{\"resourceType\":\"Patient\",\n\"extension\":[{\"url\":\"http://example.org/nobody\",\"valueString\":\"x\"}]}"
+	for _, tt := range []struct{ name, typ, query, body, want string }{
+		{"a province", "Patient", profile, place("3"), ""},
+		{"a district as a province", "Patient", profile, place("306"), "error invalid not-in-value-set Patient.maritalStatus 1 65"},
+		{"a wrong reference", "Encounter", "", "{\"resourceType\":\"Encounter\",\"status\":\"finished\",\"class\":{\"code\":\"AMB\"},\n \"subject\":{\"reference\":\"patient 123\"}}",
+			"error invalid wrong-reference Encounter.subject.reference 2 25"},
+		{"strange extension", "Patient", "", strange, ""}, // it names no profile
+		{"strange extension refused, no profile", "Patient", "?unknown-extensions=error", strange, "error extension unknown-extension Patient.extension[0] 2 14"},
+		{"strange extension, profile", "Patient", profile, strings.Replace(strange, "\n", "\"name\":[{\"text\":\"A\"}],\n", 1),
+			"warning not-supported unknown-extension Patient.extension[0] 2 14"},
+		{"strange extension refused", "Patient", profile + "&unknown-extensions=error", strings.Replace(strange, "\n", "\"name\":[{\"text\":\"A\"}],\n", 1),
+			"error extension unknown-extension Patient.extension[0] 2 14"},
+		{"FHIR and the profile", "Patient", profile, `{"resourceType":"Patient","gender":"M"}`,
+			"error invalid not-in-value-set Patient.gender 1 36\nerror invalid required Patient.name 1 1"},
+		{"wrong date and a rule", "Patient", profile, `{"resourceType":"Patient","birthDate":"1/2/2000","name":[{"use":"nickname","text":"A"}]}`,
+			"error invalid wrong-value Patient.birthDate 1 39"},
+		{"wrong date and a missing name", "Patient", profile, `{"resourceType":"Patient","birthDate":"1/2/2000"}`,
+			"error invalid wrong-value Patient.birthDate 1 39\nerror invalid required Patient.name 1 1"},
+		{"a rule", "Patient", profile, `{"resourceType":"Patient","name":[{"use":"nickname","text":"A"}]}`, "error invalid rule own-1 Patient 1 1"},
+		{"in Parameters", "Patient", "", `{"resourceType":"Parameters","parameter":[{"name":"unknown-extensions","valueCode":"error"},{"name":"profile","valueUri":"` + base + `patient"},` + "\n" + `{"name":"resource","resource":{"resourceType":"Patient"}}]}`,
+			"error invalid required Patient.name 2 31"},
+	} {
+		if got := check(tt.typ, tt.query, tt.body); got != tt.want {
+			t.Errorf("%s:\n got %s\nwant %s", tt.name, got, tt.want)
+		}
+	}
+	w.want(w.do("POST", "/aa/fhir/Patient/$validate?unknown-extensions=maybe", `{"resourceType":"Patient"}`), 400)
+
+	// Saving gives the same codes.
+	r := w.want(w.do("POST", "/aa/fhir/Encounter", `{"resourceType":"Encounter","status":"finished","class":{"code":"AMB"},"subject":{"reference":"patient 123"}}`), 422)
+	if !strings.Contains(string(r.body), `"code":"wrong-reference"`) || strings.Contains(string(r.body), "123") {
+		t.Errorf("saving a wrong reference: %s", r.body)
 	}
 }

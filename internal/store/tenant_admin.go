@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -52,11 +54,13 @@ type TenantInfo struct {
 	Slug, Name, Timezone string
 	Suspended            bool // nobody can use it
 	RefuseProfileErrors  bool
-	AuditDays            int // 0 means for ever
+	AuditDays            int      // 0 means for ever
+	Follows              []string // definitions of a server that it says it follows, for /metadata
+	PublicMetadata       bool     // /metadata shows them and its packages without a token
 	Created              time.Time
 }
 
-const tenantInfo = `SELECT slug, name, timezone, status = 'suspended', refuse_profile_errors, coalesce(audit_days, 0), created_at FROM tenant `
+const tenantInfo = `SELECT slug, name, timezone, status = 'suspended', refuse_profile_errors, coalesce(audit_days, 0), follows, public_metadata, created_at FROM tenant `
 
 // CreateTenant adds a tenant with a slug, a name and a time zone. The zone can't be changed later,
 // because dates that are already saved were understood with it.
@@ -106,6 +110,8 @@ type TenantChange struct {
 	Suspended           *bool
 	RefuseProfileErrors *bool
 	AuditDays           *int
+	Follows             *[]string // all of them; an empty list removes them
+	PublicMetadata      *bool
 }
 
 // ChangeTenant changes the settings of a tenant, all or none. A suspended tenant refuses every
@@ -119,12 +125,19 @@ func ChangeTenant(ctx context.Context, conn *pgx.Conn, slug string, c TenantChan
 			return err
 		}
 	}
+	if c.Follows != nil {
+		if err := checkFollows(*c.Follows); err != nil {
+			return err
+		}
+	}
 	return asTenant(ctx, conn, slug, func(tx pgx.Tx, tenant int) error {
 		_, err := tx.Exec(ctx, `UPDATE tenant SET name = coalesce($2, name),
 				status = CASE $3::boolean WHEN true THEN 'suspended' WHEN false THEN 'active' ELSE status END,
 				refuse_profile_errors = coalesce($4, refuse_profile_errors),
-				audit_days = CASE WHEN $5::int IS NULL THEN audit_days ELSE nullif($5, 0) END
-			WHERE tenant_id = $1`, tenant, c.Name, c.Suspended, c.RefuseProfileErrors, c.AuditDays)
+				audit_days = CASE WHEN $5::int IS NULL THEN audit_days ELSE nullif($5, 0) END,
+				follows = coalesce($6, follows),
+				public_metadata = coalesce($7, public_metadata)
+			WHERE tenant_id = $1`, tenant, c.Name, c.Suspended, c.RefuseProfileErrors, c.AuditDays, c.Follows, c.PublicMetadata)
 		if err != nil {
 			return err
 		}
@@ -141,8 +154,35 @@ func ChangeTenant(ctx context.Context, conn *pgx.Conn, slug string, c TenantChan
 		if c.AuditDays != nil {
 			changes = append(changes, fmt.Sprint("days=", *c.AuditDays))
 		}
+		if c.Follows != nil {
+			changes = append(changes, "follows="+strings.Join(*c.Follows, ","))
+		}
+		if c.PublicMetadata != nil {
+			changes = append(changes, fmt.Sprint("public-metadata=", *c.PublicMetadata))
+		}
 		return commandAudit(ctx, tx, tenant, "tenant-change", strings.Join(changes, " "))
 	})
+}
+
+// checkFollows makes sure that these are addresses of definitions, such as
+// http://example.org/CapabilityStatement/server or the same with |1.0 for one version.
+func checkFollows(list []string) error {
+	if len(list) > 10 {
+		return refuse("a tenant can follow at most 10 definitions")
+	}
+	for i, one := range list {
+		address, version, versioned := strings.Cut(one, "|")
+		u, err := url.Parse(address)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.Fragment != "" ||
+			len(one) > 300 || strings.ContainsFunc(one, func(r rune) bool { return r <= ' ' || r == ',' || r > '~' }) ||
+			versioned && (version == "" || strings.Contains(version, "|")) {
+			return refuse("%q is not the address of a definition; use one such as http://example.org/CapabilityStatement/server", one)
+		}
+		if slices.Contains(list[:i], one) {
+			return refuse("%q is there twice", one)
+		}
+	}
+	return nil
 }
 
 // IssuerInfo is a login server of a tenant. Users is "listed" or "all".

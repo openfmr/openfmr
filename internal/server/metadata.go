@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/openfmr/openfmr/internal/fhir"
@@ -11,10 +12,10 @@ import (
 // metadata says what the server can do. FHIR makes this public, so it must not
 // reveal whether the tenant exists.
 func (s *Server) metadata(r *request) *response {
-	if !wantsJSON(r) {
-		return problemResponse(errOnlyJSON)
+	if _, ok := r.wants(); !ok {
+		return problemResponse(errFormat)
 	}
-	set, profiles := s.fromPackages(r)
+	set, profiles, follows := s.ofTenant(r)
 	interactions := []any{}
 	for _, code := range []string{"create", "read", "vread", "update", "patch", "delete", "history-instance", "history-type", "search-type"} {
 		interactions = append(interactions, fhir.Object{"code": code})
@@ -81,14 +82,14 @@ func (s *Server) metadata(r *request) *response {
 		}
 		resources = append(resources, resource)
 	}
-	body, err := fhir.Marshal(fhir.Object{
+	statement := fhir.Object{
 		"resourceType": "CapabilityStatement",
 		"status":       "active",
 		"experimental": true,
 		"date":         "2026-12-29",
 		"kind":         "instance",
 		"fhirVersion":  "4.0.1",
-		"format":       []any{"json"},
+		"format":       []any{"json", "xml"},
 		"patchFormat":  []any{"application/json-patch+json"},
 		"software":     fhir.Object{"name": "OpenFMR", "version": s.version},
 		"implementation": fhir.Object{
@@ -107,39 +108,52 @@ func (s *Server) metadata(r *request) *response {
 				"documentation": "Supports _type, _since and _outputFormat. The files can be saved again with POST [base]/$import, for which FHIR has no definition.",
 			}},
 		}},
-	})
+	}
+	if len(follows) > 0 {
+		statement["instantiates"] = follows
+	}
+	body, err := fhir.Marshal(statement)
 	if err != nil {
 		return problemResponse(errInternal)
 	}
 	return &response{status: http.StatusOK, body: body}
 }
 
-// fromPackages returns the search parameters and, by type, the profiles that the tenant has from
-// packages, if the caller may know them: they are only for those with a valid token. Everybody else
-// gets the public answer.
-func (s *Server) fromPackages(r *request) (set *search.Set, profiles map[string][]any) {
-	header := r.Header.Get("Authorization")
-	if header == "" {
-		return nil, nil
-	}
-	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), header)
+// ofTenant returns the search parameters and, by type, the profiles that the tenant has from packages,
+// and the definitions of a server that it follows. They are for callers with a valid token, and for
+// everybody if the tenant wants that. Others get the same answer for each tenant, and for none.
+func (s *Server) ofTenant(r *request) (set *search.Set, profiles map[string][]any, follows []any) {
+	p, err := s.auth.Authenticate(r.Context(), r.PathValue("tenant"), r.Header.Get("Authorization"))
+	tenant := p.Tenant
 	if err != nil {
-		return nil, nil
+		tenant, err = s.store.PublicTenant(r.Context(), r.PathValue("tenant"))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, nil
+		}
 	}
-	err = s.store.InTenant(r.Context(), p.Tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
-		set = tx.SearchSet()
-		list, err := tx.Profiles(r.Context())
-		if err != nil {
-			return err
-		}
-		profiles = map[string][]any{}
-		for _, one := range list {
-			profiles[one.Type] = append(profiles[one.Type], one.URL)
-		}
-		return nil
-	})
+	if err == nil {
+		err = s.store.InTenant(r.Context(), tenant, store.Caller{AllPatients: true}, func(tx *store.Tx) error {
+			set = tx.SearchSet()
+			list, err := tx.Profiles(r.Context())
+			if err != nil {
+				return err
+			}
+			claims, err := tx.Follows(r.Context())
+			if err != nil {
+				return err
+			}
+			for _, one := range claims {
+				follows = append(follows, one)
+			}
+			profiles = map[string][]any{}
+			for _, one := range list {
+				profiles[one.Type] = append(profiles[one.Type], one.URL)
+			}
+			return nil
+		})
+	}
 	if err != nil {
-		s.log.Error("could not read what the packages define", "request", r.id, "error", err)
+		s.log.Error("could not read what is special about the tenant", "request", r.id, "error", err)
 	}
-	return set, profiles
+	return set, profiles, follows
 }

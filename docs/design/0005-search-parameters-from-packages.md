@@ -44,7 +44,7 @@ FHIR has no search for the district of a patient, because the district is an ext
 | A search that was understood before a change is refused in a later transaction | It would find nothing, and "create if it doesn't exist" would then make a duplicate |
 | A record with a value that can't be indexed is refused with `422` | As for FHIR's own parameters. Otherwise it would be missing from searches |
 | If such a record was saved before, the parameter fails | One bad value must not stop the others, or an update of OpenFMR |
-| `/metadata` lists them only with a valid token | It is public, and must not show who uses which package |
+| `/metadata` lists them only with a valid token, unless the organisation [shows them to everyone](../guide/packages.md#show-it-to-everyone) | It is public, and must not show who uses which package |
 | The index tables no longer refer to `search_param` | Their numbers now come from two tables |
 
 ## Not supported

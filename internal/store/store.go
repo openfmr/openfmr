@@ -136,6 +136,17 @@ func (s *Store) LookupIssuer(ctx context.Context, slug, issuer string) (Tenant, 
 	return t, i, nil
 }
 
+// PublicTenant returns a tenant that shows its /metadata to everybody. For any other it returns
+// [ErrNotFound], whether the tenant exists or not.
+func (s *Store) PublicTenant(ctx context.Context, slug string) (Tenant, error) {
+	t := Tenant{Slug: slug, Zone: time.UTC}
+	err := s.pool.QueryRow(ctx, `SELECT tenant_id, own_search FROM tenant WHERE slug = $1 AND public_metadata AND status = 'active'`, slug).Scan(&t.id, &t.ownSearch)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Tenant{}, ErrNotFound
+	}
+	return t, err
+}
+
 // Tx is one database transaction that can only see one tenant, and in it only what its caller may reach.
 type Tx struct {
 	tx     pgx.Tx

@@ -98,6 +98,35 @@ openfmr package check -slug clinic -errors refuse
 - What can't be checked is no reason to refuse a record, for example a code from SNOMED CT, or a profile that is in none of your packages.
 - `-errors allow` goes back.
 
+## Say which national definition you follow
+
+Some countries publish what a server must be able to do, as a `CapabilityStatement`. Programs and test tools can look in `/metadata` for whether a server claims to follow it. OpenFMR never claims this by itself, not even when you use the package. If you have tested that it is true for you, say so:
+
+```sh skip
+openfmr package follow -slug clinic http://hl7.org/fhir/us/core/CapabilityStatement/us-core-server
+openfmr package follow -slug clinic
+openfmr package follow -slug clinic -none
+```
+
+The first command sets the list, with up to 10 addresses. The second shows it, and the third empties it.
+
+- **It is your claim, and OpenFMR can't check it.** It changes nothing else about how the server works.
+- `/metadata` shows it as `instantiates`, to callers with a token. [You can show it to everyone](#show-it-to-everyone).
+- For one version only, add it to the address in quotes: `"http://example.org/server|1.0"`.
+
+## Show it to everyone
+
+`/metadata` is public in FHIR. But without a token, OpenFMR gives the same answer for every address, so that nobody can find out which organisations are on your server or which packages they use. Some national programmes and test tools, such as Inferno, ask without a token and expect more. An organisation can allow that:
+
+```sh skip
+openfmr package metadata -slug clinic -show everyone
+openfmr package metadata -slug clinic -show callers
+```
+
+- With `everyone`, **anybody who can reach the server sees** that this organisation exists, its profiles and search parameters from packages, and the definitions it follows. Never put anything secret in the name of a package's profile.
+- It shows no records, no users and no name of the organisation. Everything else still needs a token.
+- `callers` is the normal setting, and goes back to it.
+
 ## What is kept
 
 Structure definitions (profiles and extensions), value sets, code systems and search parameters, as they were published. Everything else is left out, such as examples. If a file can't be used, `add` says which and why.

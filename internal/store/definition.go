@@ -187,3 +187,9 @@ func (t *Tx) Profiles(ctx context.Context) ([]Profile, error) {
 	}
 	return pgx.CollectRows(rows, pgx.RowToStructByPos[Profile])
 }
+
+// Follows returns the definitions of a server that the tenant says it follows.
+func (t *Tx) Follows(ctx context.Context) (list []string, err error) {
+	err = t.tx.QueryRow(ctx, `SELECT follows FROM tenant WHERE tenant_id = $1`, t.tenant).Scan(&list)
+	return list, err
+}

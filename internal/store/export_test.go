@@ -79,6 +79,7 @@ func fill(t *testing.T, s *Store, tenant Tenant, owner *pgx.Conn) {
 		ChangeTeam(ctx, owner, tenant.Slug, "ward", TeamChange{AddUsers: []TeamUser{{testIssuer, "nurse"}, {testIssuer, "member"}}, AddPatients: []string{"back", "gone"}}),
 		SetTeam(ctx, owner, tenant.Slug, "empty", TeamRule{}),
 		RefuseProfileErrors(ctx, owner, tenant.Slug, true),
+		ChangeTenant(ctx, owner, tenant.Slug, TenantChange{Follows: &[]string{"http://example.org/server|1.0"}, PublicMetadata: new(true)}),
 	} {
 		if err != nil {
 			t.Fatal(err)

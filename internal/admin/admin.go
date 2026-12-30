@@ -238,6 +238,8 @@ type tenant struct {
 	Suspended           bool      `json:"suspended"`
 	RefuseProfileErrors bool      `json:"refuseProfileErrors"`
 	AuditDays           int       `json:"auditDays"`
+	Follows             []string  `json:"follows"`
+	PublicMetadata      bool      `json:"publicMetadata"`
 	Created             time.Time `json:"created"`
 }
 
@@ -273,6 +275,8 @@ func changeTenant(ctx context.Context, c call) (any, error) {
 		Suspended           *bool
 		RefuseProfileErrors *bool
 		AuditDays           *int
+		Follows             *[]string
+		PublicMetadata      *bool
 	}
 	if err := c.read(&b); err != nil {
 		return nil, err
