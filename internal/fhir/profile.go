@@ -1,8 +1,10 @@
 package fhir
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -277,7 +279,7 @@ const (
 	Yes     = yes
 )
 
-// CheckProfiles checks a resource that [Validate] found no problems in. It uses the profiles in
+// CheckProfiles checks a resource that [Validate] found no problems in, or what [Sound] left of it. It uses the profiles in
 // urls, and those that the resource and the ones inside it name in meta.profile. An error means that
 // the library failed. terms may be nil.
 func CheckProfiles(o Object, urls []string, library Library, terms Terminology) ([]Finding, error) {
@@ -295,12 +297,12 @@ func CheckProfiles(o Object, urls []string, library Library, terms Terminology) 
 	claims := Claims(o)
 	slices.Sort(claims)
 	if len(slices.Compact(claims)) > maxClaims {
-		c.add(Broken, typ, fmt.Sprintf("names more than %d different profiles", maxClaims))
+		c.add(Broken, TooMany, typ, fmt.Sprintf("names more than %d different profiles", maxClaims))
 		return *c.findings, nil
 	}
 	c.resource(place{Item{Type: typ, Value: o}, typ}, urls)
 	if *c.steps < 0 {
-		c.add(Broken, typ, errTooComplex.Error())
+		c.add(Broken, TooComplex, typ, errTooComplex.Error())
 	}
 	found := *c.findings
 	slices.SortStableFunc(found, func(a, b Finding) int { return int(a.Level) - int(b.Level) })
@@ -362,15 +364,18 @@ const (
 	maxLookUps      = 200
 )
 
-func (c *checker) add(level Level, path, message string) {
-	if level == Unchecked {
-		if c.seen[message] {
+func (c *checker) add(level Level, code Code, path, message string) {
+	c.report(Finding{level, Issue{Code: code, Path: path, Message: message}})
+}
+
+func (c *checker) report(f Finding) {
+	if f.Level == Unchecked {
+		if c.seen[f.Message] {
 			return
 		}
-		c.seen[message] = true
+		c.seen[f.Message] = true
 	}
 	// An extension can be reached both through a profile and by itself.
-	f := Finding{level, Issue{Path: path, Message: message}}
 	if len(*c.findings) < maxFindings && !slices.Contains(*c.findings, f) {
 		*c.findings = append(*c.findings, f)
 	}
@@ -448,7 +453,7 @@ func (c *checker) known(p place, o Object) {
 	}
 	if system != nil && system.complete {
 		if (version == "" || version == system.version) && !system.has(code) {
-			c.add(Broken, p.path, "has a code that does not exist in "+short(url))
+			c.add(Broken, UnknownCode, p.path, "has a code that does not exist in "+short(url))
 		}
 		return
 	}
@@ -458,12 +463,12 @@ func (c *checker) known(p place, o Object) {
 	switch c.ask(Question{System: url, Code: code}) {
 	case no:
 		if version == "" {
-			c.add(Broken, p.path, "has a code that does not exist in "+short(url)+", says the terminology server")
+			c.add(Broken, UnknownCode, p.path, "has a code that does not exist in "+short(url)+", says the terminology server")
 			return
 		}
 		fallthrough // the terminology server may have another version
 	case unknown:
-		c.add(Unchecked, p.path, "has a code that could not be checked, from "+short(url))
+		c.add(Unchecked, UnknownCode, p.path, "has a code that could not be checked, from "+short(url))
 	}
 }
 
@@ -479,7 +484,7 @@ func (c *checker) ask(q Question) answer {
 // mayLookUp limits how many addresses one resource can make the library look for.
 func (c *checker) mayLookUp(p place, url string) bool {
 	if !c.looked[url] && len(c.looked) >= maxLookUps {
-		c.add(Unchecked, p.path, fmt.Sprintf("has extensions or code systems that were not checked, because the resource uses more than %d", maxLookUps))
+		c.add(Unchecked, TooComplex, p.path, fmt.Sprintf("has extensions or code systems that were not checked, because the resource uses more than %d", maxLookUps))
 		return false
 	}
 	c.looked[url] = true
@@ -502,15 +507,19 @@ func (c *checker) claims(p place, urls []string) {
 func (c *checker) profile(p place, url string) {
 	profile := c.find(url)
 	if profile == nil {
-		c.add(Unchecked, p.path, "was not checked against "+short(url)+", which is not in the packages in use")
+		code := UnknownProfile
+		if p.Type == "Extension" {
+			code = UnknownExt
+		}
+		c.add(Unchecked, code, p.path, "was not checked against "+short(url)+", which is not in the packages in use")
 		return
 	}
 	if profile.problem != "" {
-		c.add(Unchecked, p.path, "was not checked against "+short(url)+": "+profile.problem)
+		c.add(Unchecked, UnusableProfile, p.path, "was not checked against "+short(url)+": "+profile.problem)
 		return
 	}
 	if !isA(p.Type, profile.Type) {
-		c.add(Broken, p.path, "must be a "+profile.Type+" to follow "+short(url))
+		c.add(Broken, WrongProfile, p.path, "must be a "+profile.Type+" to follow "+short(url))
 		return
 	}
 	c.node(p, profile.root)
@@ -533,29 +542,29 @@ func (c *checker) node(p place, n *profileNode) {
 		return
 	}
 	if c.depth++; c.depth > maxProfileDepth {
-		c.add(Unchecked, p.path, "is nested too deeply to check against profiles")
+		c.add(Unchecked, TooComplex, p.path, "is nested too deeply to check against profiles")
 		c.depth--
 		return
 	}
 	defer func() { c.depth-- }()
 
 	if n.fixed != nil && !sameValue(n.fixed, p.Value) {
-		c.add(Broken, p.path, "must be exactly the value that the profile sets")
+		c.add(Broken, NotFixedValue, p.path, "must be exactly the value that the profile sets")
 	}
 	if n.pattern != nil && !hasPattern(n.pattern, p.Value) {
-		c.add(Broken, p.path, "must have the value that the profile sets")
+		c.add(Broken, NotFixedValue, p.path, "must have the value that the profile sets")
 	}
 	if s, ok := p.Value.(string); ok && n.length > 0 && utf8.RuneCountInString(s) > n.length {
-		c.add(Broken, p.path, fmt.Sprintf("must have at most %d characters", n.length))
+		c.add(Broken, TooLong, p.path, fmt.Sprintf("must have at most %d characters", n.length))
 	}
 	for limit, wrong := range map[*any]int{&n.low: -1, &n.high: 1} {
 		if *limit == nil || p.Value == nil {
 			continue
 		}
 		if order, known := compare(p.Item, Item{Type: p.Type, Value: *limit}); !known {
-			c.add(Unchecked, p.path, "was not compared with the lowest or highest value in the profile")
+			c.add(Unchecked, OutOfRange, p.path, "was not compared with the lowest or highest value in the profile")
 		} else if order == wrong {
-			c.add(Broken, p.path, "is outside the range that the profile allows")
+			c.add(Broken, OutOfRange, p.path, "is outside the range that the profile allows")
 		}
 	}
 	if n.binding != nil {
@@ -572,8 +581,11 @@ func (c *checker) node(p place, n *profileNode) {
 
 func (c *checker) rule(p place, r profileRule) {
 	name := r.human + " (" + r.key + ")"
+	add := func(level Level, message string) {
+		c.report(Finding{level, Issue{Code: Rule, Path: p.path, Message: message, Rule: r.key}})
+	}
 	if r.problem != "" {
-		c.add(Unchecked, p.path, "was not checked for this rule, because "+r.problem+": "+name)
+		add(Unchecked, "was not checked for this rule, because "+r.problem+": "+name)
 		return
 	}
 	unsure := false
@@ -590,20 +602,20 @@ func (c *checker) rule(p place, r profileRule) {
 	}
 	found, err := r.expression.run(&context{root: c.scope, resource: c.current, steps: c.steps, member: member}, p.Item)
 	if err != nil {
-		c.add(Broken, p.path, err.Error())
+		c.add(Broken, TooComplex, p.path, err.Error())
 		return
 	}
 	yes, known := truth(found)
 	if unsure && !(known && yes) {
-		c.add(Unchecked, p.path, "was not checked for this rule, because it needs a code list that is not in the packages in use: "+name)
+		add(Unchecked, "was not checked for this rule, because it needs a code list that is not in the packages in use: "+name)
 	} else if !known {
-		c.add(Unchecked, p.path, "could not be checked for this rule, because it needs a value that is missing or not exact enough: "+name)
+		add(Unchecked, "could not be checked for this rule, because it needs a value that is missing or not exact enough: "+name)
 	} else if !yes {
 		level := Broken
 		if r.warning {
 			level = Advice
 		}
-		c.add(level, p.path, "breaks the rule: "+name)
+		add(level, "breaks the rule: "+name)
 	}
 }
 
@@ -619,11 +631,11 @@ func (c *checker) element(parent place, n *profileNode) {
 	}
 	at := parent.path + "." + n.name
 	if n.slicing == nil || len(n.slicing.discriminators) == 0 {
-		c.add(Unchecked, at, "was not checked against the slices of the profile, because it does not say how to tell them apart")
+		c.add(Unchecked, Slices, at, "was not checked against the slices of the profile, because it does not say how to tell them apart")
 		return
 	}
 	if n.slicing.ordered {
-		c.add(Unchecked, at, "was not checked for the order of the slices")
+		c.add(Unchecked, Slices, at, "was not checked for the order of the slices")
 	}
 	counts := make([]int, len(n.slices))
 	unsure := false
@@ -635,7 +647,7 @@ func (c *checker) element(parent place, n *profileNode) {
 				chosen = i
 			case unknown:
 				unsure = true
-				c.add(Unchecked, p.path, "was not checked against the slice "+s.slice+", because it is not known whether it belongs to it")
+				c.add(Unchecked, Slices, p.path, "was not checked against the slice "+s.slice+", because it is not known whether it belongs to it")
 			}
 			if chosen >= 0 {
 				break
@@ -645,7 +657,7 @@ func (c *checker) element(parent place, n *profileNode) {
 			counts[chosen]++
 			c.node(p, n.slices[chosen])
 		} else if n.slicing.closed && !unsure {
-			c.add(Broken, p.path, "is not one of the kinds that the profile allows")
+			c.add(Broken, NotAllowed, p.path, "is not one of the kinds that the profile allows")
 		}
 	}
 	for i, s := range n.slices {
@@ -664,13 +676,13 @@ func (c *checker) count(parent place, n *profileNode, found int) {
 	}
 	switch {
 	case found < n.min && n.min == 1:
-		c.add(Broken, at, "is required by the profile"+what)
+		c.add(Broken, Required, at, "is required by the profile"+what)
 	case found < n.min:
-		c.add(Broken, at, fmt.Sprintf("must have at least %d values%s", n.min, what))
+		c.add(Broken, Required, at, fmt.Sprintf("must have at least %d values%s", n.min, what))
 	case n.max == 0 && found > 0:
-		c.add(Broken, at, "is not allowed by the profile"+what)
+		c.add(Broken, NotAllowed, at, "is not allowed by the profile"+what)
 	case n.max > 0 && found > n.max:
-		c.add(Broken, at, fmt.Sprintf("must have at most %d values%s", n.max, what))
+		c.add(Broken, TooMany, at, fmt.Sprintf("must have at most %d values%s", n.max, what))
 	}
 }
 
@@ -686,7 +698,7 @@ func (c *checker) types(p place, n *profileNode) {
 		}
 	}
 	if len(allowed) == 0 {
-		c.add(Broken, p.path, "must have one of the types that the profile allows")
+		c.add(Broken, WrongType, p.path, "must have one of the types that the profile allows")
 		return
 	}
 	var profiles, targets []string
@@ -727,9 +739,9 @@ func (c *checker) oneOf(p place, urls []string) {
 		}
 	}
 	if unsure {
-		c.add(Unchecked, p.path, "was not checked completely against the profiles for its type")
+		c.add(Unchecked, NoProfileFits, p.path, "was not checked completely against the profiles for its type")
 	} else if len(urls) > 0 {
-		c.add(Broken, p.path, "must follow one of these profiles: "+shortList(urls))
+		c.add(Broken, NoProfileFits, p.path, "must follow one of these profiles: "+shortList(urls))
 	}
 }
 
@@ -754,7 +766,7 @@ func (c *checker) target(p place, urls []string) {
 		profile := c.find(url)
 		if profile == nil {
 			unsure = true
-			c.add(Unchecked, p.path, "was not checked against "+short(url)+", which is not in the packages in use")
+			c.add(Unchecked, UnknownProfile, p.path, "was not checked against "+short(url)+", which is not in the packages in use")
 		} else if isA(to.Type, profile.Type) {
 			if !whole {
 				return // the other record is not looked at
@@ -768,7 +780,7 @@ func (c *checker) target(p place, urls []string) {
 		}
 	}
 	if !unsure {
-		c.add(Broken, p.path, "must refer to one of: "+shortList(urls))
+		c.add(Broken, WrongTarget, p.path, "must refer to one of: "+shortList(urls))
 	}
 }
 
@@ -945,7 +957,7 @@ func (n *profileNode) sets() bool {
 // values checks only what tells slices apart: set values and required code lists.
 func (c *checker) values(p place, n *profileNode) {
 	if n.fixed != nil && !sameValue(n.fixed, p.Value) || n.pattern != nil && !hasPattern(n.pattern, p.Value) {
-		c.add(Broken, p.path, "")
+		c.add(Broken, NotFixedValue, p.path, "")
 		return
 	}
 	if n.binding != nil && n.binding.strength == "required" {
@@ -957,7 +969,7 @@ func (c *checker) values(p place, n *profileNode) {
 		}
 		list := places(p, child.name)
 		if len(list) < child.min {
-			c.add(Broken, p.path, "")
+			c.add(Broken, NotFixedValue, p.path, "")
 		}
 		for _, v := range list {
 			c.values(v, child)
@@ -966,7 +978,7 @@ func (c *checker) values(p place, n *profileNode) {
 			if s.min > 0 && s.sets() && !slices.ContainsFunc(list, func(v place) bool {
 				return c.quietly(func() { c.values(v, s) }) != no
 			}) {
-				c.add(Broken, p.path, "")
+				c.add(Broken, NotFixedValue, p.path, "")
 			}
 		}
 	}
@@ -1202,9 +1214,9 @@ func (c *checker) binding(p place, b *binding) {
 	}
 	switch best {
 	case no:
-		c.add(level, p.path, message)
+		c.add(level, NotInValueSet, p.path, message)
 	case unknown:
-		c.add(Unchecked, p.path, "has a code that could not be checked against the value set "+short(b.valueSet))
+		c.add(Unchecked, NotInValueSet, p.path, "has a code that could not be checked against the value set "+short(b.valueSet))
 	}
 }
 
@@ -1289,19 +1301,8 @@ func (c *checker) inPart(part valueSetPart, code coding, open []string) answer {
 		return no
 	}
 	for _, f := range part.filters {
-		switch f.op {
-		case "is-a", "descendent-of":
-			if f.property != "concept" {
-				return unknown
-			}
-			if f.op == "is-a" && f.value == code.code {
-				continue
-			}
-			if !system.isUnder(code.code, f.value) {
-				return no
-			}
-		default:
-			result = min(result, unknown)
+		if result = min(result, system.lets(code.code, f)); result == no {
+			return no
 		}
 	}
 	return result
@@ -1403,6 +1404,9 @@ type CodeSystem struct {
 	complete bool
 	anyCase  bool
 	parents  map[string][]string // of every code
+	// The values of each property, by code. A property that no code has is only in here if the code
+	// system defines it. Without that, a filter by it can't be decided.
+	properties map[string]map[string][]string
 }
 
 // ReadCodeSystem reads a CodeSystem.
@@ -1411,7 +1415,12 @@ func ReadCodeSystem(content []byte) (*CodeSystem, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &CodeSystem{complete: o["content"] == "complete", anyCase: o["caseSensitive"] == false, parents: map[string][]string{}}
+	s := &CodeSystem{complete: o["content"] == "complete", anyCase: o["caseSensitive"] == false, parents: map[string][]string{}, properties: map[string]map[string][]string{"display": {}}}
+	for _, p := range objects(o["property"]) {
+		if name, _ := p["code"].(string); name != "" {
+			s.properties[name] = map[string][]string{}
+		}
+	}
 	s.version, _ = o["version"].(string)
 	var add func(list []Object, parent string)
 	add = func(list []Object, parent string) {
@@ -1424,7 +1433,11 @@ func ReadCodeSystem(content []byte) (*CodeSystem, error) {
 			if parent != "" {
 				s.parents[code] = append(s.parents[code], parent)
 			}
+			if display, ok := c["display"].(string); ok {
+				s.properties["display"][code] = []string{display}
+			}
 			for _, p := range objects(c["property"]) {
+				s.addProperty(code, p)
 				if up, ok := p["valueCode"].(string); ok && (p["code"] == "subsumedBy" || p["code"] == "parent") {
 					s.parents[code] = append(s.parents[code], s.key(up))
 				}
@@ -1434,6 +1447,88 @@ func ReadCodeSystem(content []byte) (*CodeSystem, error) {
 	}
 	add(objects(o["concept"]), "")
 	return s, nil
+}
+
+func (s *CodeSystem) addProperty(code string, p Object) {
+	name, _ := p["code"].(string)
+	for key, value := range p {
+		if !strings.HasPrefix(key, "value") {
+			continue
+		}
+		if coding, ok := value.(Object); ok {
+			value = coding["code"]
+		}
+		switch value := value.(type) {
+		case string, bool, json.Number:
+			if s.properties[name] == nil {
+				s.properties[name] = map[string][]string{}
+			}
+			s.properties[name][code] = append(s.properties[name][code], fmt.Sprint(value))
+		}
+	}
+}
+
+// lets reports whether a filter of a value set lets a code through.
+// See https://hl7.org/fhir/R4/valueset-filter-operator.html
+func (s *CodeSystem) lets(code string, f codeFilter) answer {
+	is := func(ok bool) answer {
+		if ok {
+			return yes
+		}
+		return no
+	}
+	same := s.key(code) == s.key(f.value)
+	switch f.op {
+	case "is-a", "descendent-of", "is-not-a", "generalizes":
+		if f.property != "concept" && f.property != "code" {
+			return unknown
+		}
+		switch f.op {
+		case "is-a":
+			return is(same || s.isUnder(code, f.value))
+		case "descendent-of":
+			return is(s.isUnder(code, f.value))
+		case "is-not-a":
+			return is(!same && !s.isUnder(code, f.value))
+		}
+		return is(same || s.isUnder(f.value, code))
+	}
+
+	var values []string
+	switch f.property {
+	case "concept", "code":
+		values, f.value = []string{s.key(code)}, s.key(f.value)
+	case "parent":
+		values, f.value = s.parents[s.key(code)], s.key(f.value)
+	default:
+		all, defined := s.properties[f.property]
+		if !defined {
+			return unknown
+		}
+		values = all[s.key(code)]
+	}
+	switch f.op {
+	case "=":
+		if len(values) == 0 && f.value == "false" {
+			return unknown // it may be false when nothing is written
+		}
+		return is(slices.Contains(values, f.value))
+	case "in", "not-in":
+		found := slices.ContainsFunc(strings.Split(f.value, ","), func(one string) bool { return slices.Contains(values, strings.TrimSpace(one)) })
+		return is(found == (f.op == "in"))
+	case "exists":
+		if f.value != "true" && f.value != "false" {
+			return unknown
+		}
+		return is((len(values) > 0) == (f.value == "true"))
+	case "regex":
+		pattern, err := regexp.Compile("^(?:" + f.value + ")$")
+		if err != nil {
+			return unknown
+		}
+		return is(slices.ContainsFunc(values, pattern.MatchString))
+	}
+	return unknown
 }
 
 func (s *CodeSystem) key(code string) string {
