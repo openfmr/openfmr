@@ -113,9 +113,10 @@ func (v *validator) object(path, typ string, o Object) {
 
 	for _, name := range names {
 		at := path + "." + name
-		// "_birthDate" holds the id and extensions of the simple value "birthDate".
+		// "_birthDate" holds the id and extensions of the simple value "birthDate". What XML writes as
+		// an attribute has none.
 		if base, ok := strings.CutPrefix(name, "_"); ok {
-			if e := d.elements[base]; e != nil && primitives[e.typ] != nil {
+			if e := d.elements[base]; e != nil && primitives[e.typ] != nil && !isAttribute(typ, base) {
 				v.siblings(at, e, o[name], o[base])
 				continue
 			}

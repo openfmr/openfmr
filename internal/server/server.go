@@ -237,6 +237,18 @@ func auditEntry(r *request, outcome string, res *response) store.AuditEntry {
 
 func (s *Server) write(w http.ResponseWriter, r *request, res *response) {
 	h := w.Header()
+	// Everything is JSON until here, so that no check or audit depends on the format.
+	if xml, _ := r.wants(); xml && res.body != nil && res.headers["Content-Type"] == "" {
+		if body, err := asXML(res.body); err == nil {
+			res.body = body
+			h.Set("Content-Type", "application/fhir+xml; charset=utf-8")
+		} else {
+			if !errors.Is(err, fhir.ErrNotXML) {
+				s.log.Error("could not write XML", "request", r.id, "error", err)
+			}
+			res = problemResponse(errNotXML)
+		}
+	}
 	for k, v := range res.headers {
 		h.Set(k, v)
 	}

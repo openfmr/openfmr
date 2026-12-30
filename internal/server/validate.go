@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/openfmr/openfmr/internal/fhir"
 	"github.com/openfmr/openfmr/internal/store"
@@ -23,6 +24,7 @@ type validation struct {
 	sound    fhir.Object // the resource without what is wrong in it, for the profiles; nil if that can't be
 
 	body           []byte
+	isXML          bool
 	from           string // where the resource is in the body
 	strangeIsWrong bool   // an extension that no package defines is an error
 }
@@ -47,9 +49,12 @@ func readValidate(r *request) error {
 	if v.body, err = readBody(r); err != nil {
 		return err
 	}
-	if v.resource, err = fhir.Parse(v.body); err != nil {
-		return &problem{http.StatusBadRequest, "structure", err.Error(), nil}
+	v.isXML = r.isXML()
+	resource, unread, err := r.parse(v.body)
+	if err != nil {
+		return err
 	}
+	v.resource = resource
 	v.from = r.action.typ
 	if v.resource["resourceType"] == "Parameters" {
 		if err := v.parameters(r.action.typ, v.resource); err != nil {
@@ -57,6 +62,16 @@ func readValidate(r *request) error {
 		}
 	}
 	_, v.problems = check(r, v.resource)
+	for i := range unread { // what is wrong with the XML itself
+		rest, inside := strings.CutPrefix(unread[i].Path, v.from)
+		if !inside {
+			return &problem{http.StatusBadRequest, "structure", "the parameters are not valid", unread}
+		}
+		unread[i].Path = r.action.typ + rest
+	}
+	v.problems = append(unread, slices.DeleteFunc(v.problems, func(p fhir.Issue) bool {
+		return slices.ContainsFunc(unread, func(u fhir.Issue) bool { return u.Path == p.Path })
+	})...)
 	v.sound, _ = fhir.Sound(v.resource, v.problems)
 	return nil
 }
@@ -128,7 +143,7 @@ func (v *validation) issues(list []reported) []any {
 	}
 	var places map[string]fhir.Position
 	if len(paths) > 0 {
-		places = fhir.Positions(v.body, v.from, paths)
+		places = fhir.Positions(v.body, v.isXML, v.from, paths)
 	}
 	issues := []any{}
 	for _, p := range list {

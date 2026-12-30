@@ -132,6 +132,7 @@ This also catches extensions of FHIR itself if the package that has them is not 
 | `no-profile-fits` | It follows none of the profiles that are possible here |
 | `slices` | The kinds of a repeated element could not all be told apart |
 | `too-complex` | The record needs more work to check than is allowed |
+| `wrong-order`, `stray-text` | Only in XML: an element in the wrong place, or text between elements |
 | `not-saved` | Valid FHIR, but this server would not save it |
 
 **Look at the severity too.** A `warning` with the FHIR code `not-supported` means that this could not be checked, whatever its own code is.

@@ -353,11 +353,24 @@ func readObject(r *request) (fhir.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := fhir.Parse(b)
-	if err != nil {
-		return nil, &problem{http.StatusBadRequest, "structure", err.Error(), nil}
+	o, issues, err := r.parse(b)
+	if err == nil && len(issues) > 0 {
+		err = &problem{http.StatusUnprocessableEntity, "invalid", "the resource is not valid", issues}
 	}
-	return o, nil
+	return o, err
+}
+
+// parse reads a resource from JSON or XML. The issues are what is wrong with the XML itself.
+func (r *request) parse(b []byte) (o fhir.Object, issues []fhir.Issue, err error) {
+	if r.isXML() {
+		o, issues, err = fhir.ParseXML(b)
+	} else {
+		o, err = fhir.Parse(b)
+	}
+	if err != nil {
+		return nil, nil, &problem{http.StatusBadRequest, "structure", err.Error(), nil}
+	}
+	return o, issues, nil
 }
 
 var errTooLarge = &problem{http.StatusRequestEntityTooLarge, "too-long", "the body is larger than 2 MB", nil}

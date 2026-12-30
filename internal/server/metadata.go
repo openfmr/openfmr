@@ -12,8 +12,8 @@ import (
 // metadata says what the server can do. FHIR makes this public, so it must not
 // reveal whether the tenant exists.
 func (s *Server) metadata(r *request) *response {
-	if !wantsJSON(r) {
-		return problemResponse(errOnlyJSON)
+	if _, ok := r.wants(); !ok {
+		return problemResponse(errFormat)
 	}
 	set, profiles, follows := s.ofTenant(r)
 	interactions := []any{}
@@ -89,7 +89,7 @@ func (s *Server) metadata(r *request) *response {
 		"date":         "2026-12-29",
 		"kind":         "instance",
 		"fhirVersion":  "4.0.1",
-		"format":       []any{"json"},
+		"format":       []any{"json", "xml"},
 		"patchFormat":  []any{"application/json-patch+json"},
 		"software":     fhir.Object{"name": "OpenFMR", "version": s.version},
 		"implementation": fhir.Object{

@@ -33,6 +33,10 @@ func readForm(r *request) (url.Values, error) {
 	for name, values := range more {
 		form[name] = append(form[name], values...)
 	}
+	r.form = form
+	if _, ok := r.wants(); !ok {
+		return nil, errFormat
+	}
 	return form, nil
 }
 

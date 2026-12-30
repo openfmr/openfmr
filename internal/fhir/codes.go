@@ -29,5 +29,7 @@ const (
 	NoProfileFits   Code = "no-profile-fits"    // it follows none of the profiles that are possible here
 	Slices          Code = "slices"             // the kinds of a repeated element could not all be told apart
 	TooComplex      Code = "too-complex"        // the resource needs more work than is allowed
+	WrongOrder      Code = "wrong-order"        // XML only: the elements are not in the order of FHIR
+	StrayText       Code = "stray-text"         // XML only: text between elements
 	NotSaved        Code = "not-saved"          // valid, but this server would not save it
 )

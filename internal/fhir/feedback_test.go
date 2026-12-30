@@ -153,13 +153,13 @@ func TestPositions(t *testing.T) {
 	for p := range want {
 		paths = append(paths, p)
 	}
-	for p, at := range Positions([]byte(body), "Patient", paths) {
+	for p, at := range Positions([]byte(body), false, "Patient", paths) {
 		if at != want[p] {
 			t.Errorf("%s is at %v, want %v", p, at, want[p])
 		}
 	}
 	inside := `{"resourceType":"Parameters","parameter":[{"name":"x"},` + "\n" + `{"name":"resource","resource":{"resourceType":"Patient","active":1}}]}`
-	if got := Positions([]byte(inside), "Parameters.parameter[1].resource", []string{"Patient.active"})["Patient.active"]; got != (Position{2, 66}) {
+	if got := Positions([]byte(inside), false, "Parameters.parameter[1].resource", []string{"Patient.active"})["Patient.active"]; got != (Position{2, 66}) {
 		t.Errorf("inside Parameters it is at %v", got)
 	}
 }

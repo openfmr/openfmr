@@ -287,6 +287,8 @@ func TestValidateForPrograms(t *testing.T) {
 	w.addPackage("aa", "example.places",
 		`{"resourceType":"StructureDefinition","url":"`+base+`patient","type":"Patient","derivation":"constraint","snapshot":{"element":[
 			{"path":"Patient","constraint":[{"key":"own-1","severity":"error","human":"No nickname","expression":"name.where(use='nickname').empty()"}]},
+			{"path":"Patient.extension","slicing":{"discriminator":[{"type":"value","path":"url"}],"rules":"open"},"min":0,"max":"*"},
+			{"id":"Patient.extension:far","path":"Patient.extension","sliceName":"far","min":0,"max":"1","type":[{"code":"Extension","profile":["http://example.org/nobody|1.0"]}]},
 			{"path":"Patient.name","min":1,"max":"*"},
 			{"path":"Patient.gender","min":0,"max":"1","binding":{"strength":"required","valueSet":"http://hl7.org/fhir/ValueSet/administrative-gender"}},
 			{"path":"Patient.maritalStatus","min":0,"max":"1","binding":{"strength":"required","valueSet":"`+base+`provinces"}}]}}`,

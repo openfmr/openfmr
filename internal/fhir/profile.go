@@ -369,6 +369,9 @@ func (c *checker) add(level Level, code Code, path, message string) {
 }
 
 func (c *checker) report(f Finding) {
+	if f.Code == UnknownExt && slices.ContainsFunc(*c.findings, func(g Finding) bool { return g.Code == f.Code && g.Path == f.Path }) {
+		return // a profile can name it with a version, and the resource without
+	}
 	if f.Level == Unchecked {
 		if c.seen[f.Message] {
 			return

@@ -42,7 +42,8 @@ The [API](api/README.md) has samples of requests and answers, and a file that to
 
 - 144 of the 146 FHIR R4 resource types: create, read, update, delete, old versions and history
 - Every record is checked against the [official FHIR definitions](docs/guide/validation.md) before it is saved
-- [Checking a record without saving it](docs/guide/validation.md#check-without-saving), with `$validate`
+- [Checking a record without saving it](docs/guide/validation.md#check-without-saving), with `$validate`. Each problem has a code for programs, and its line
+- [XML as well as JSON](docs/guide/xml.md)
 - [Search](docs/guide/search.md) for every record type, by the search parameters FHIR defines for it, such as name, identifier, code, date and patient. You can also search by linked records, such as observations by the patient's name, and results can bring linked records with them
 - Several tenants in one database, kept apart by the program and again by PostgreSQL
 - Login with tokens from any OpenID Connect provider, with SMART on FHIR `system/`, `user/` and `patient/` scopes

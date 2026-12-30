@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"mime"
 	"net/http"
 	"regexp"
@@ -130,11 +132,11 @@ func checkFormat(r *request) error {
 	if r.action.name == "export" { // the only answer that is not JSON but lines of it
 		return nil
 	}
-	if !wantsJSON(r) {
-		return errOnlyJSON
+	if _, ok := r.wants(); !ok {
+		return errFormat
 	}
 	if r.Method == "POST" || r.Method == "PUT" {
-		typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		typ, options, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
 		if r.action.name == "search" {
 			if typ != "application/x-www-form-urlencoded" {
 				return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/x-www-form-urlencoded", nil}
@@ -147,8 +149,12 @@ func checkFormat(r *request) error {
 			}
 			return nil
 		}
-		if typ != "application/fhir+json" && typ != "application/json" {
-			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/fhir+json", nil}
+		if r.isXML() {
+			if charset := strings.ToLower(options["charset"]); charset != "" && charset != "utf-8" && charset != "us-ascii" {
+				return &problem{http.StatusUnsupportedMediaType, "not-supported", "send XML in UTF-8", nil}
+			}
+		} else if typ != "application/fhir+json" && typ != "application/json" {
+			return &problem{http.StatusUnsupportedMediaType, "not-supported", "send application/fhir+json or application/fhir+xml", nil}
 		}
 	}
 	if r.Method == "PATCH" {
@@ -162,26 +168,80 @@ func checkFormat(r *request) error {
 	return nil
 }
 
-var errOnlyJSON = &problem{http.StatusNotAcceptable, "not-supported", "the server only writes JSON", nil}
+var (
+	errFormat = &problem{http.StatusNotAcceptable, "not-supported", "the server writes application/fhir+json and application/fhir+xml", nil}
+	errNotXML = &problem{http.StatusNotAcceptable, "not-supported", "this answer has something that XML can't show; ask for application/fhir+json", nil}
+)
 
-// wantsJSON reports whether JSON is acceptable. "_format" in the address wins over the Accept header.
-func wantsJSON(r *request) bool {
-	accept := r.URL.Query().Get("_format")
+// isXML reports whether the body of the request is XML.
+func (r *request) isXML() bool {
+	typ, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	return typ == "application/fhir+xml" || typ == "application/xml" || typ == "text/xml"
+}
+
+// format returns the _format that the caller named, in the address or in the body of a search.
+func (r *request) format() string {
+	if f := r.URL.Query().Get("_format"); f != "" {
+		return f
+	}
+	if r.action.name == "search" {
+		return r.form.Get("_format")
+	}
+	return ""
+}
+
+// wants reports whether the answer has to be XML, and whether the server has what the caller accepts.
+// _format wins over the Accept header. Whoever accepts both the same gets the first one, and
+// whoever doesn't say gets JSON.
+func (r *request) wants() (xml, ok bool) {
+	accept := r.format()
 	if accept == "" {
-		accept = r.Header.Get("Accept")
+		accept = strings.Join(r.Header.Values("Accept"), ",")
 	}
 	if accept == "" {
-		return true
+		return false, true
 	}
+	// A browser asks for web pages first, and shows JSON better than XML.
+	browser := strings.Contains(accept, "text/html")
+	best := 0.0
 	for _, item := range strings.Split(accept, ",") {
-		typ, _, _ := strings.Cut(item, ";")
+		typ, options, _ := strings.Cut(item, ";")
+		isXML := false
 		switch strings.ToLower(strings.TrimSpace(typ)) {
 		// In an address, "+" means a space, so "fhir json" is what a careless client sends.
 		case "json", "text/json", "application/json", "application/fhir+json", "application/fhir json", "application/*", "*/*":
-			return true
+		case "xml", "text/xml", "application/xml", "application/fhir+xml", "application/fhir xml":
+			if browser {
+				continue
+			}
+			isXML = true
+		default:
+			continue
+		}
+		weight := 1.0
+		for _, option := range strings.Split(options, ";") {
+			if q, found := strings.CutPrefix(strings.ReplaceAll(strings.ToLower(option), " ", ""), "q="); found {
+				if n, err := strconv.ParseFloat(q, 64); err == nil && n >= 0 && n <= 1 {
+					weight = n
+				}
+			}
+		}
+		if weight > best {
+			best, xml = weight, isXML
 		}
 	}
-	return false
+	return xml, best > 0
+}
+
+// asXML turns an answer that is FHIR JSON into XML.
+func asXML(body []byte) ([]byte, error) {
+	d := json.NewDecoder(bytes.NewReader(body))
+	d.UseNumber()
+	var o fhir.Object
+	if err := d.Decode(&o); err != nil {
+		return nil, err
+	}
+	return fhir.WriteXML(o)
 }
 
 var etagPattern = regexp.MustCompile(`^(?:W/)?"([1-9][0-9]{0,17})"$`)
