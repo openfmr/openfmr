@@ -25,7 +25,8 @@ const (
 	maxAnswer    = 4 << 20
 	maxCached    = 100000
 
-	keepAnswer  = 24 * time.Hour
+	keepYes     = 24 * time.Hour
+	keepNo      = 5 * time.Minute // some servers say no to right codes while they load a code system
 	keepUnknown = time.Hour
 )
 
@@ -44,8 +45,8 @@ type Client struct {
 
 	mu      sync.Mutex
 	cache   map[fhir.Question]entry
-	systems map[string]entry // whether the server has a code system
-	paused  time.Time        // until then
+	systems map[string]entry     // whether the server has a code system, or answers for a value set
+	paused  map[string]time.Time // until then, for one operation, or for all of them with ""
 }
 
 type entry struct {
@@ -66,7 +67,7 @@ func New(base, token string, log *slog.Logger) (*Client, error) {
 	return &Client{
 		base: strings.TrimRight(base, "/"), token: token, log: log,
 		http:  &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
-		cache: map[fhir.Question]entry{}, systems: map[string]entry{},
+		cache: map[fhir.Question]entry{}, systems: map[string]entry{}, paused: map[string]time.Time{},
 	}, nil
 }
 
@@ -125,7 +126,7 @@ func (c *Client) answer(ctx context.Context, q fhir.Question) fhir.Answer {
 	now := time.Now()
 	c.mu.Lock()
 	e, ok := c.cache[q]
-	paused := now.Before(c.paused)
+	paused := now.Before(c.paused[""])
 	c.mu.Unlock()
 	if ok && now.Before(e.until) {
 		return e.answer
@@ -148,20 +149,38 @@ func (c *Client) answer(ctx context.Context, q fhir.Question) fhir.Answer {
 }
 
 func keep(a fhir.Answer) time.Duration {
-	if a == fhir.Unknown {
-		return keepUnknown
+	switch a {
+	case fhir.Yes:
+		return keepYes
+	case fhir.No:
+		return keepNo
 	}
-	return keepAnswer
+	return keepUnknown
 }
+
+// operationError says that the server could not carry out one operation. Others may still work: HAPI
+// FHIR without a search index has no $subsumes, but knows its codes.
+type operationError struct {
+	path   string
+	status int
+}
+
+func (e operationError) Error() string {
+	return fmt.Sprintf("%s answered with status %d", e.path, e.status)
+}
+
+var errPaused = errors.New("not asked for a while")
 
 func (c *Client) failed(err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if errors.Is(err, context.Canceled) || time.Now().Before(c.paused) {
+	var one operationError
+	errors.As(err, &one)
+	if errors.Is(err, errPaused) || errors.Is(err, context.Canceled) || time.Now().Before(c.paused[one.path]) {
 		return // the caller left, or it is in the log already
 	}
-	c.paused = time.Now().Add(Pause)
-	c.log.Error("the terminology server did not answer, so codes are not checked for a while", "error", err)
+	c.paused[one.path] = time.Now().Add(Pause)
+	c.log.Error("the terminology server did not answer, so some or all codes are not checked for a while", "error", err)
 }
 
 func (c *Client) find(ctx context.Context, q fhir.Question) (fhir.Answer, error) {
@@ -218,7 +237,7 @@ func (c *Client) find(ctx context.Context, q fhir.Question) (fhir.Answer, error)
 	}
 	has, err := c.has(ctx, "CodeSystem", q.System)
 	if err == nil && has && q.ValueSet != "" {
-		has, err = c.has(ctx, "ValueSet", q.ValueSet)
+		has, err = c.answersFor(ctx, q.ValueSet)
 	}
 	if err != nil || !has {
 		return fhir.Unknown, err
@@ -226,14 +245,87 @@ func (c *Client) find(ctx context.Context, q fhir.Question) (fhir.Answer, error)
 	return fhir.No, nil
 }
 
+// answersFor reports whether the server can tell what is in a value set. Some say no to every code when
+// they can't work out the value set. So ask about a code that the server itself lists in it.
+func (c *Client) answersFor(ctx context.Context, set string) (bool, error) {
+	key := "$expand " + set
+	if yes, ok := c.known(key); ok {
+		return yes, nil
+	}
+	if has, err := c.has(ctx, "ValueSet", set); err != nil || !has {
+		return false, err
+	}
+	var list struct {
+		Expansion struct{ Contains []listed }
+	}
+	ok, err := c.get(ctx, "ValueSet/$expand", url.Values{"url": {set}, "count": {"1"}}, &list)
+	if err != nil {
+		return false, err
+	}
+	yes := false
+	if one := firstCode(list.Expansion.Contains); ok && one != nil {
+		var p struct {
+			Parameter []struct {
+				Name         string
+				ValueBoolean bool
+			}
+		}
+		ok, err = c.get(ctx, "ValueSet/$validate-code", url.Values{"url": {set}, "system": {one.System}, "code": {one.Code}}, &p)
+		if err != nil {
+			return false, err
+		}
+		for _, x := range p.Parameter {
+			yes = yes || ok && x.Name == "result" && x.ValueBoolean
+		}
+	}
+	c.remember(key, yes)
+	return yes, nil
+}
+
+// listed is a code in an expansion. Some only group others, and are not in the value set themselves.
+type listed struct {
+	System, Code string
+	Abstract     bool
+	Contains     []listed
+}
+
+func firstCode(list []listed) *listed {
+	for i := range list {
+		if x := &list[i]; x.Code != "" && x.System != "" && !x.Abstract {
+			return x
+		}
+		if x := firstCode(list[i].Contains); x != nil {
+			return x
+		}
+	}
+	return nil
+}
+
+func (c *Client) known(key string) (yes, ok bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	e, ok := c.systems[key]
+	return e.answer == fhir.Yes, ok && time.Now().Before(e.until)
+}
+
+func (c *Client) remember(key string, yes bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.systems) >= maxCached {
+		c.systems = map[string]entry{}
+	}
+	a := fhir.Unknown
+	if yes {
+		a = fhir.Yes
+	}
+	c.systems[key] = entry{a, time.Now().Add(keepUnknown)}
+}
+
 // has reports whether the server says that it has all of a code system, or a value set.
 func (c *Client) has(ctx context.Context, typ, address string) (bool, error) {
 	key := typ + " " + address
-	c.mu.Lock()
-	e, ok := c.systems[key]
-	c.mu.Unlock()
-	if ok && time.Now().Before(e.until) {
-		return e.answer == fhir.Yes, nil
+	if yes, ok := c.known(key); ok {
+		return yes, nil
 	}
 	var b struct {
 		Entry []struct {
@@ -245,24 +337,25 @@ func (c *Client) has(ctx context.Context, typ, address string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	a := fhir.Unknown
+	yes := false
 	for _, e := range b.Entry {
 		if ok && e.Resource.URL == address && (typ == "ValueSet" || e.Resource.Content == "complete") {
-			a = fhir.Yes
+			yes = true
 		}
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if len(c.systems) >= maxCached {
-		c.systems = map[string]entry{}
-	}
-	c.systems[key] = entry{a, time.Now().Add(keepUnknown)}
-	return a == fhir.Yes, nil
+	c.remember(key, yes)
+	return yes, nil
 }
 
 // get returns false if the server understood but has no answer. Errors never have the address that was
 // asked for, because a code can say something about a patient.
 func (c *Client) get(ctx context.Context, path string, form url.Values, into any) (bool, error) {
+	c.mu.Lock()
+	paused := time.Now().Before(c.paused[path])
+	c.mu.Unlock()
+	if paused {
+		return false, errPaused
+	}
 	r, err := http.NewRequestWithContext(ctx, "GET", c.base+"/"+path+"?"+form.Encode(), nil)
 	if err != nil {
 		return false, errors.New("the address is not valid")
@@ -287,6 +380,8 @@ func (c *Client) get(ctx context.Context, path string, form url.Values, into any
 		return false, errors.New("the answer could not be read")
 	case res.StatusCode == 400 || res.StatusCode == 404 || res.StatusCode == 410 || res.StatusCode == 422:
 		return false, nil
+	case res.StatusCode == 500 || res.StatusCode == 501 || res.StatusCode == 405:
+		return false, operationError{path, res.StatusCode}
 	case res.StatusCode != 200:
 		return false, fmt.Errorf("it answered with status %d", res.StatusCode)
 	case json.Unmarshal(body, into) != nil:

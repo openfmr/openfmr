@@ -34,11 +34,21 @@ error invalid    Observation.code.coding[0] has a code that does not exist in ht
 **Then nobody knows, and the record is not refused for it.** `$validate` says so with a `warning` and the code `not-supported`. This is the case when:
 
 - the terminology server is down or takes longer than 5 seconds. OpenFMR then does not ask for 30 seconds, and writes it to the log
+- it can't do one kind of question, such as "is this code under that one". Only those questions stop for 30 seconds
 - it does not say that it has the whole code system. Many servers answer "wrong code" to a code system that they don't know, so OpenFMR checks this first
+- it says that a code is not in a value set, but says the same about a code that it lists in that value set itself
 - the record names a version of the code system, and the code is not found. The server may have another version
 - a SNOMED CT code is an expression made of several codes, or a record has more than 200 codes to ask about
 
-Answers are remembered for a day. After you load a new edition, restart OpenFMR to use it at once.
+A right code is remembered for a day, a wrong one for 5 minutes, and "don't know" for an hour. After you load a new edition, restart OpenFMR to use it at once.
+
+## With HAPI FHIR
+
+Tested with version 9.0.0, NP Core 1.0.0, and small sets of codes from LOINC, SNOMED CT and ICD-11. Not yet tested with the complete code systems.
+
+- **Turn on its search index** (`spring.jpa.properties.hibernate.search.enabled`). Without it, "everything under this code" and most value sets can't be checked.
+- **Wait until a code system is loaded** before you connect OpenFMR. Until then HAPI says that right codes are wrong, and it remembers that for a while.
+- **Wrong codes are only found in a `CodeSystem` with `content` set to `complete`.** HAPI's own upload for large code systems sets `not-present`. OpenFMR then accepts right codes, and says about others that they could not be checked.
 
 ## What is sent
 
