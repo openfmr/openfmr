@@ -141,7 +141,7 @@ POST /clinic/fhir/Patient/$validate?unknown-extensions=error
 
 ## Not checked
 
-- Codes from systems that are not in your packages, such as SNOMED CT, LOINC and ICD, unless you [connect a terminology server](terminology.md)
+- Codes from systems that are not in your packages, such as SNOMED CT, LOINC and ICD, unless you [load them or connect a terminology server](terminology.md)
 - What a reference to another record points to, except its type. Inside a Bundle or a contained resource it is checked
 - `mustSupport`, which is about programs and not records
 - Answers in a `QuestionnaireResponse` against the questions in its `Questionnaire`

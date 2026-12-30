@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/openfmr/openfmr/internal/codelist"
 	"github.com/openfmr/openfmr/internal/database"
 	"github.com/openfmr/openfmr/internal/packages"
 )
@@ -93,6 +96,80 @@ func AddPackages(ctx context.Context, conn *pgx.Conn, files []*packages.File, al
 		return nil, err
 	}
 	return added, nil
+}
+
+// CodeList is a large code system, from the files of its publisher.
+type CodeList struct {
+	packages.ID
+	URL, SystemVersion string // as records name them
+	Codes              []codelist.Entry
+}
+
+// AddCodes saves a code system as a package of its own. It returns false if it was added before.
+func AddCodes(ctx context.Context, conn *pgx.Conn, c CodeList) (added bool, err error) {
+	h := sha256.New()
+	write := json.NewEncoder(h)
+	if err := write.Encode([]string{"codes", c.URL, c.SystemVersion}); err != nil {
+		return false, err
+	}
+	for _, e := range c.Codes {
+		if err := write.Encode(e); err != nil {
+			return false, err
+		}
+	}
+	content, err := json.Marshal(map[string]any{
+		"resourceType": "CodeSystem", "url": c.URL, "version": c.SystemVersion, "status": "active", "content": "complete", "count": len(c.Codes),
+	})
+	if err != nil {
+		return false, err
+	}
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if err := lockPackages(ctx, tx); err != nil {
+			return err
+		}
+		known, err := knownPackages(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if sum, ok := known[c.ID]; ok {
+			if string(sum) != string(h.Sum(nil)) {
+				return fmt.Errorf("%s was added before with other codes; give this one another version", c.ID)
+			}
+			return nil
+		}
+		added = true
+		var id int
+		if err := tx.QueryRow(ctx, `INSERT INTO package (name, version, title, fhir_version, checksum, has_search) VALUES ($1, $2, $3, '4.0.1', $4, true) RETURNING package_id`,
+			c.Name, c.Version, c.URL, h.Sum(nil)).Scan(&id); err != nil {
+			return err
+		}
+		var definition int64
+		if err := tx.QueryRow(ctx, `INSERT INTO package_definition (package_id, kind, url, version, describes, content, has_codes)
+			VALUES ($1, 'CodeSystem', $2, $3, '', $4, true) RETURNING definition_id`, id, c.URL, c.SystemVersion, content).Scan(&definition); err != nil {
+			return err
+		}
+		_, err = tx.CopyFrom(ctx, pgx.Identifier{"package_code"}, []string{"package_id", "definition_id", "code", "display", "parents"},
+			pgx.CopyFromSlice(len(c.Codes), func(i int) ([]any, error) {
+				e := c.Codes[i]
+				return []any{id, definition, e.Code, e.Display, append([]string{}, e.Parents...)}, nil
+			}))
+		if err != nil {
+			return fmt.Errorf("save %s: %w", c.ID, err)
+		}
+		// Without this, PostgreSQL may read the whole table for each question.
+		if _, err := tx.Exec(ctx, `ANALYZE package_code`); err != nil {
+			return err
+		}
+		versions := map[string][]string{c.Name: {c.Version}}
+		for id := range known {
+			versions[id.Name] = append(versions[id.Name], id.Version)
+		}
+		if err := linkDependencies(ctx, tx, versions); err != nil {
+			return err
+		}
+		return refreshAllTenants(ctx, tx)
+	})
+	return added && err == nil, err
 }
 
 // lockPackages makes commands that change packages wait for each other. Reading goes on.

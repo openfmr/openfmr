@@ -16,10 +16,16 @@ import (
 )
 
 func runPackage(ctx context.Context, args []string, out io.Writer) error {
+	if len(args) > 0 && args[0] == "codes" {
+		return runCodes(ctx, args[1:], out)
+	}
 	const help = `FHIR packages with profiles and code lists, such as those a country publishes.
 
 Usage:
   openfmr package add  ips.tgz terminology.tgz              save packages from files
+  openfmr package codes -url http://loinc.org -code LOINC_NUM loinc@2.80 Loinc.csv
+                                                            save a code system from its publisher's file;
+                                                            "openfmr package codes" alone explains it
   openfmr package use  -slug clinic hl7.fhir.uv.ips@1.1.0   let a tenant use one, and all it depends on
   openfmr package stop -slug clinic hl7.fhir.uv.ips@1.1.0   undo "use"
   openfmr package check -slug clinic -errors refuse         do not save records that break a profile they name

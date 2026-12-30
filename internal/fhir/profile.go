@@ -284,7 +284,7 @@ const (
 // the library failed. terms may be nil.
 func CheckProfiles(o Object, urls []string, library Library, terms Terminology) ([]Finding, error) {
 	steps := maxSteps
-	c := &checker{library: library, terms: terms, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}}
+	c := &checker{library: library, terms: terms, steps: &steps, findings: &[]Finding{}, seen: map[string]bool{}, entries: map[string]Object{}, looked: map[string]bool{}, stored: map[Question]answer{}}
 	typ, _ := o["resourceType"].(string)
 	if typ == "Bundle" {
 		for _, e := range objects(o["entry"]) {
@@ -349,8 +349,9 @@ type checker struct {
 	steps    *int
 	err      error
 	depth    int
-	entries  map[string]Object // of a Bundle, by fullUrl
-	looked   map[string]bool   // addresses of extensions and code systems
+	entries  map[string]Object   // of a Bundle, by fullUrl
+	looked   map[string]bool     // addresses of extensions and code systems
+	stored   map[Question]answer // about codes that are not in memory
 
 	scope   *scope
 	current Item
@@ -480,8 +481,14 @@ func (c *checker) known(p place, o Object) {
 		c.err = err
 	}
 	if system != nil && system.complete {
-		if (version == "" || version == system.version) && !system.has(code) {
+		if version != "" && version != system.version {
+			return
+		}
+		switch c.has(system, url, code) {
+		case no:
 			c.add(Broken, UnknownCode, p.path, "has a code that does not exist in "+short(url))
+		case unknown:
+			c.add(Unchecked, UnknownCode, p.path, "has a code that could not be checked, from "+short(url))
 		}
 		return
 	}
@@ -502,11 +509,89 @@ func (c *checker) known(p place, o Object) {
 
 // ask asks the terminology server, if there is one.
 func (c *checker) ask(q Question) answer {
-	// SNOMED CT also allows expressions made of several codes, which few servers understand.
-	if c.terms == nil || q.System == "" || q.Code == "" || q.System == "http://snomed.info/sct" && strings.Trim(q.Code, "0123456789") != "" {
+	if c.terms == nil || q.System == "" || q.Code == "" || isExpression(q.System, q.Code) {
 		return unknown
 	}
 	return c.terms.Ask(q)
+}
+
+// isExpression reports whether it is made of several codes. SNOMED CT and ICD-11 allow that, and few
+// servers understand it.
+func isExpression(system, code string) bool {
+	switch system {
+	case "http://snomed.info/sct":
+		return strings.Trim(code, "0123456789") != ""
+	case "http://id.who.int/icd/release/11/mms":
+		return strings.ContainsAny(code, "&/")
+	}
+	return false
+}
+
+// maxStored is how many questions one resource can ask about codes that are not in memory.
+const maxStored = 2000
+
+// has reports whether a complete code system has a code.
+func (c *checker) has(s *CodeSystem, url, code string) answer {
+	if s.stored == nil {
+		return is(s.has(code))
+	}
+	return c.askStored(url, code, "", func() (bool, error) { return s.stored.Has(code) })
+}
+
+// lets reports whether a filter lets a code of a complete code system through.
+func (c *checker) lets(s *CodeSystem, url, code string, f codeFilter) answer {
+	if s.stored == nil {
+		return s.lets(code, f)
+	}
+	if f.property != "concept" && f.property != "code" {
+		return unknown
+	}
+	under := func(code, parent string) answer {
+		return c.askStored(url, code, parent, func() (bool, error) { return s.stored.Under(code, parent) })
+	}
+	same := code == f.value
+	switch f.op {
+	case "=":
+		return is(same)
+	case "is-a":
+		if same {
+			return yes
+		}
+		return under(code, f.value)
+	case "descendent-of":
+		return under(code, f.value)
+	case "is-not-a":
+		if same {
+			return no
+		}
+		return yes - under(code, f.value) // the opposite
+	}
+	return unknown
+}
+
+// askStored asks each question once.
+func (c *checker) askStored(url, code, parent string, find func() (bool, error)) answer {
+	key := Question{System: url, Code: code, Parent: parent}
+	if a, ok := c.stored[key]; ok {
+		return a
+	}
+	if c.err != nil || len(c.stored) >= maxStored || isExpression(url, code) {
+		return unknown
+	}
+	found, err := find()
+	if err != nil {
+		c.err = err
+		return unknown
+	}
+	c.stored[key] = is(found)
+	return is(found)
+}
+
+func is(ok bool) answer {
+	if ok {
+		return yes
+	}
+	return no
 }
 
 // mayLookUp limits how many addresses one resource can make the library look for.
@@ -1325,11 +1410,11 @@ func (c *checker) inPart(part valueSetPart, code coding, open []string) answer {
 	if system == nil || !system.complete {
 		return min(result, c.askPart(part, code))
 	}
-	if !system.has(code.code) {
+	if result = min(result, c.has(system, part.system, code.code)); result == no {
 		return no
 	}
 	for _, f := range part.filters {
-		if result = min(result, system.lets(code.code, f)); result == no {
+		if result = min(result, c.lets(system, part.system, code.code, f)); result == no {
 			return no
 		}
 	}
@@ -1435,6 +1520,18 @@ type CodeSystem struct {
 	// The values of each property, by code. A property that no code has is only in here if the code
 	// system defines it. Without that, a filter by it can't be decided.
 	properties map[string]map[string][]string
+	stored     Codes // instead of parents and properties, if not nil
+}
+
+// Codes are the codes of a code system that is too large to be in memory.
+type Codes interface {
+	Has(code string) (bool, error)
+	Under(code, parent string) (bool, error) // whether code is a narrower meaning of parent
+}
+
+// With returns the code system with codes that are looked up when they are needed.
+func (s *CodeSystem) With(codes Codes) *CodeSystem {
+	return &CodeSystem{version: s.version, complete: s.complete, stored: codes}
 }
 
 // ReadCodeSystem reads a CodeSystem.
@@ -1499,12 +1596,6 @@ func (s *CodeSystem) addProperty(code string, p Object) {
 // lets reports whether a filter of a value set lets a code through.
 // See https://hl7.org/fhir/R4/valueset-filter-operator.html
 func (s *CodeSystem) lets(code string, f codeFilter) answer {
-	is := func(ok bool) answer {
-		if ok {
-			return yes
-		}
-		return no
-	}
 	same := s.key(code) == s.key(f.value)
 	switch f.op {
 	case "is-a", "descendent-of", "is-not-a", "generalizes":
