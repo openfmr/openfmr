@@ -43,6 +43,8 @@ curl -X POST 'http://127.0.0.1:8080/demo/fhir/Patient/$validate' \
 
 The answer says that `Patient.identifier` and `Patient.gender` are required by the profile.
 
+Large code systems, such as LOINC and SNOMED CT, are usually not in packages. [Load them from their publishers' files](terminology.md#load-a-code-system-yourself).
+
 ## Choose what a tenant uses
 
 ```sh skip

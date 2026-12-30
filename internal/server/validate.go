@@ -87,10 +87,14 @@ func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 		broken = broken || !p.Local
 		list = append(list, reported{severity, code, p})
 	}
+	loaded, err := tx.HasCodes(r.Context())
+	if err != nil {
+		return nil, err
+	}
 	unfinished := false
 	note := "checked against the base FHIR R4 (4.0.1) definitions"
 	switch profiles := append(fhir.Claims(v.resource), v.profiles...); {
-	case len(profiles) == 0 && (r.terms == nil && v.strange != "error" && !fhir.HasModifiers(v.resource) || v.sound == nil):
+	case len(profiles) == 0 && (r.terms == nil && !loaded && v.strange != "error" && !fhir.HasModifiers(v.resource) || v.sound == nil):
 		note += "; the resource names no profile, so none was checked"
 	case v.sound == nil: // a profile builds on FHIR, so its answers would mislead
 		unfinished = true
@@ -122,7 +126,11 @@ func (s *Server) validate(r *request, tx *store.Tx) (*response, error) {
 	if r.terms != nil && v.sound != nil {
 		note += "; the terminology server was asked about codes that are not in FHIR or in the packages in use"
 	} else {
-		note += "; codes from lists that are not in FHIR or in the packages in use, such as SNOMED CT, LOINC and ICD, were not checked"
+		note += "; codes from lists that are not in FHIR or in the packages in use"
+		if !loaded {
+			note += ", such as SNOMED CT, LOINC and ICD,"
+		}
+		note += " were not checked"
 	}
 	issues = append(issues, finding("information", "informational", note))
 	body, err := fhir.Marshal(fhir.Object{"resourceType": "OperationOutcome", "issue": issues})

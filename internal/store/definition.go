@@ -52,19 +52,66 @@ func (t *Tx) Library(ctx context.Context) (fhir.Library, error) {
 }
 
 func (l *library) Profile(url string) (*fhir.Profile, error) {
-	return lookUp(l, "StructureDefinition", url, func(b []byte) (*fhir.Profile, error) { return fhir.ReadProfile(b), nil })
+	return lookUp(l, "StructureDefinition", url, func(d stored) (*fhir.Profile, error) { return fhir.ReadProfile(d.content), nil })
 }
 
 func (l *library) ValueSet(url string) (*fhir.ValueSet, error) {
-	return lookUp(l, "ValueSet", url, fhir.ReadValueSet)
+	return lookUp(l, "ValueSet", url, func(d stored) (*fhir.ValueSet, error) { return fhir.ReadValueSet(d.content) })
 }
 
 func (l *library) CodeSystem(url string) (*fhir.CodeSystem, error) {
-	return lookUp(l, "CodeSystem", url, fhir.ReadCodeSystem)
+	found, err := lookUp(l, "CodeSystem", url, readCodeSystem)
+	if err != nil || found == nil {
+		return nil, err
+	}
+	if found.hasCodes {
+		return found.With(codes{l, found.id}), nil
+	}
+	return found.CodeSystem, nil
+}
+
+type codeSystem struct {
+	*fhir.CodeSystem
+	id       int64
+	hasCodes bool // in package_code
+}
+
+func readCodeSystem(d stored) (*codeSystem, error) {
+	s, err := fhir.ReadCodeSystem(d.content)
+	return &codeSystem{s, d.id, d.hasCodes}, err
+}
+
+// codes looks up the codes of a large code system. It implements [fhir.Codes].
+type codes struct {
+	l  *library
+	id int64
+}
+
+func (c codes) Has(code string) (found bool, err error) {
+	err = c.l.tx.tx.QueryRow(c.l.ctx, `SELECT EXISTS (SELECT 1 FROM package_code WHERE definition_id = $1 AND code = $2)`, c.id, code).Scan(&found)
+	return found, err
+}
+
+func (c codes) Under(code, parent string) (found bool, err error) {
+	err = c.l.tx.tx.QueryRow(c.l.ctx, `
+		WITH RECURSIVE wider (code) AS (
+			SELECT u.code FROM package_code c, unnest(c.parents) u (code) WHERE c.definition_id = $1 AND c.code = $2
+			UNION
+			SELECT u.code FROM wider w JOIN package_code c ON c.definition_id = $1 AND c.code = w.code, unnest(c.parents) u (code)
+		)
+		SELECT EXISTS (SELECT 1 FROM wider WHERE code = $3)`, c.id, code, parent).Scan(&found)
+	return found, err
+}
+
+// stored is a definition as it is in the database.
+type stored struct {
+	id       int64
+	content  []byte
+	hasCodes bool
 }
 
 // lookUp returns nil when no package in use has it, or when what it has can't be read.
-func lookUp[T any](l *library, kind, url string, read func([]byte) (*T, error)) (*T, error) {
+func lookUp[T any](l *library, kind, url string, read func(stored) (*T, error)) (*T, error) {
 	if l.packages == "" {
 		return nil, nil
 	}
@@ -91,14 +138,14 @@ func lookUp[T any](l *library, kind, url string, read func([]byte) (*T, error)) 
 	cache.mu.Unlock()
 	size := len(key) + 100
 	if !loaded {
-		var content []byte
-		if err := l.tx.tx.QueryRow(l.ctx, `SELECT content::text FROM package_definition WHERE definition_id = $1`, id).Scan(&content); err != nil {
+		d := stored{id: id}
+		if err := l.tx.tx.QueryRow(l.ctx, `SELECT content::text, has_codes FROM package_definition WHERE definition_id = $1`, id).Scan(&d.content, &d.hasCodes); err != nil {
 			return nil, err
 		}
-		if found, err = read(content); err != nil {
+		if found, err = read(d); err != nil {
 			found = nil // the package is broken, so what depends on this is reported as not checked
 		}
-		size += len(content)
+		size += len(d.content)
 	}
 	cache.add(size, func() { cache.chosen[key], cache.byID[id] = id, found })
 	return found, nil
@@ -192,4 +239,11 @@ func (t *Tx) Profiles(ctx context.Context) ([]Profile, error) {
 func (t *Tx) Follows(ctx context.Context) (list []string, err error) {
 	err = t.tx.QueryRow(ctx, `SELECT follows FROM tenant WHERE tenant_id = $1`, t.tenant).Scan(&list)
 	return list, err
+}
+
+// HasCodes reports whether the tenant uses a large code system that it loaded itself.
+func (t *Tx) HasCodes(ctx context.Context) (has bool, err error) {
+	err = t.tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM package_definition d JOIN tenant_package t USING (package_id)
+		WHERE t.tenant_id = $1 AND d.has_codes)`, t.tenant).Scan(&has)
+	return has, err
 }
