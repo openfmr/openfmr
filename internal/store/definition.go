@@ -87,8 +87,14 @@ type codes struct {
 	id int64
 }
 
-func (c codes) Has(code string) (found bool, err error) {
-	err = c.l.tx.tx.QueryRow(c.l.ctx, `SELECT EXISTS (SELECT 1 FROM package_code WHERE definition_id = $1 AND code = $2)`, c.id, code).Scan(&found)
+func (c codes) Have(list []string) (map[string]bool, error) {
+	rows, err := c.l.tx.tx.Query(c.l.ctx, `SELECT code FROM package_code WHERE definition_id = $1 AND code = ANY ($2)`, c.id, list)
+	if err != nil {
+		return nil, err
+	}
+	found := make(map[string]bool, len(list))
+	var code string
+	_, err = pgx.ForEachRow(rows, []any{&code}, func() error { found[code] = true; return nil })
 	return found, err
 }
 
