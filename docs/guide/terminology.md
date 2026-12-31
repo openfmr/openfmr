@@ -51,7 +51,11 @@ openfmr package use -slug clinic loinc@2.80
 
 ## Connect a terminology server
 
-Any server that follows FHIR R4 works, for example Snowstorm, Ontoserver or HAPI FHIR. Give `openfmr serve` its FHIR address:
+Any server that follows FHIR R4 works, for example Snowstorm, Ontoserver or HAPI FHIR.
+
+We also make one: **[OpenFMR Terminology](https://github.com/openfmr/openfmr-terminology)**, one program with PostgreSQL, like OpenFMR itself. It never says that a code is wrong unless it has all codes and understood the question. It is new: it checks codes and value sets, but has no admin page yet, and only ICD-11 was tested with the complete files of its publisher.
+
+Give `openfmr serve` the FHIR address of the server:
 
 ```sh skip
 export OPENFMR_TERMINOLOGY_URL='https://terminology.example.org/fhir'
