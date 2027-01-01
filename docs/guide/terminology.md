@@ -53,7 +53,7 @@ openfmr package use -slug clinic loinc@2.80
 
 Any server that follows FHIR R4 works, for example Snowstorm, Ontoserver or HAPI FHIR.
 
-We also make one: **[OpenFMR Terminology](https://github.com/openfmr/openfmr-terminology)**, one program with PostgreSQL, like OpenFMR itself. It never says that a code is wrong unless it has all codes and understood the question. It is new: it checks codes and value sets, but has no admin page yet, and only ICD-11 was tested with the complete files of its publisher.
+We also make one: **[OpenFMR Terminology](https://github.com/openfmr/openfmr-terminology)**, one program with PostgreSQL, like OpenFMR itself. It never says that a code is wrong unless it has all codes and understood the question. It is new, and nobody has used it in earnest yet. It checks codes and value sets, searches, translates codes, and has an admin page. Only ICD-11 and HL7's own code systems were tested with the complete files of their publishers.
 
 Give `openfmr serve` the FHIR address of the server:
 
